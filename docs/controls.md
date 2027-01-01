@@ -28,7 +28,7 @@ matches the in-game **How to Play** screen and the input handling in
 | Input | Action |
 |---|---|
 | Right click | Context order: move, attack an enemy, harvest (carts on a vein or yard), or set a rally point when a production building is selected. |
-| **A** + left click | Attack Move: move to the destination, engaging enemies on the way. |
+| **A** + left click | Attack Move: move to the destination, engaging enemies on the way. Click directly on a visible enemy to attack that exact target with all selected companies instead. Explicit attack targets are marked with a red target ring; in Attack Move mode the hostile entity under the cursor is highlighted. |
 | **P** + left click | Patrol: click waypoints; Shift+click adds waypoints to the loop. |
 | **S** | Stop: clear all orders of the selected companies. |
 | **H** | Hold position. |
@@ -37,6 +37,11 @@ matches the in-game **How to Play** screen and the input handling in
 
 Attack Move and Patrol require at least one own company in the selection. Orders can
 also be issued from the **Orders** tab in the sidebar.
+
+Gold Carts without an explicit yard order deliver to the active Gold Yard nearest to
+their gold vein and re-evaluate that choice every trip, so a new yard closer to the
+gold is used immediately. Right-click a Gold Yard with a cart selected to lock it to
+that yard.
 
 ## Control groups
 
@@ -53,7 +58,9 @@ The sidebar has three tabs: **Build**, **Train** and **Orders**.
 
 1. **Build tab** — click a building to enqueue it (gold is reserved immediately).
    When fabrication finishes, click **Place** and click a valid tile inside your build
-   radius. The placement preview draws the actual Keep/Base Camp range outline.
+   radius. **Base Camps are the exception:** they may be placed anywhere in currently
+   visible territory, even outside every build range, and grant their own smaller
+   8-tile build radius. The placement preview draws the actual Keep/Base Camp range outline.
    **Esc** cancels placement. Cancelling an order refunds 100% before it starts
    and 75% while in progress. If storage destruction removes refund capacity, the
    remainder is shown as pending and paid automatically when space opens.
@@ -81,7 +88,9 @@ The sidebar has three tabs: **Build**, **Train** and **Orders**.
 | Pause menu | Resume, adjust volume, or exit to the skirmish setup. |
 
 The game **auto-pauses when the browser tab is hidden**. If your Keep is destroyed you
-are eliminated and become a spectator: you can watch but not issue orders. The match
+fight on from your remaining buildings and Base Camps. You are only eliminated when
+every building except walls and gates is destroyed; eliminated players become
+spectators: you can watch but not issue orders. The match
 ends when only one team remains (Conquest); the results screen offers **Rematch** and
 **Back to Skirmish**.
 
@@ -99,9 +108,14 @@ ends when only one team remains (Conquest); the results screen offers **Rematch*
 
 | Difficulty | Think interval | Attack interval | Attack threshold / group | Behavior |
 |---|---|---|---|---|
-| Easy | 90 ticks (4.5 s) | 1,800 ticks (90 s) | 2 / 1 company | Mainly defensive; 6 military places, production every 18 s, leashed Keep defense and occasional raids only against visible nearby units. |
+| Easy | 90 ticks (4.5 s) | 1,800 ticks (90 s) | 2 / 1 company | Mainly defensive; 8 military places, production every 18 s, leashed home defense, a preventive light tower (up to 3 when threatened), cavalry from heavy production, and occasional raids only against visible nearby units. |
 | Normal | 35 ticks (1.75 s) | 600 ticks (30 s) | 3 / up to 6 companies | 14 military places, production every 10 s, with a home reserve. |
 | Hard | 25 ticks (1.25 s) | 480 ticks (24 s) | 3 / up to 7 companies | 16 military places, production every 9 s; builds counters and withdraws from fortified gates to prepare siege. |
+
+Every difficulty also builds a straight defensive wall line with a gate in front of
+its home once it has an active Barracks and at least `attack threshold + 2`
+companies: 5 segments on Easy, 7 on Normal and 9 on Hard. Unit production gets gold
+priority, so walls never delay the opening economy or advanced production.
 
 (Intervals from `AI_BALANCE` in
 [`src/game-data/balance.ts`](../src/game-data/balance.ts), at 20 ticks per second.

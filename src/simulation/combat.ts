@@ -7,6 +7,7 @@ import {
   entityPoint,
   getEntity,
   eliminatePlayer,
+  hasNonPassageBuildings,
   releaseBuildingQueue,
   removeUnit,
 } from './state';
@@ -128,7 +129,10 @@ export function damageEntity(state: GameState, registry: RulesRegistry, sourceOw
   owner.stats.buildingsLost += 1;
   if (attacker && areEnemies(state, sourceOwnerId, target.ownerId)) attacker.stats.buildingsDestroyed += 1;
   invalidateNavigation(state);
-  if (rules?.role === 'keep') eliminatePlayer(state, target.ownerId);
+  // Conquest: losing the Keep no longer eliminates a player. Elimination only
+  // happens when no buildings remain except walls and gates, which do not count.
+  if (!hasNonPassageBuildings(state, registry, target.ownerId)) eliminatePlayer(state, target.ownerId);
+  else if (rules?.role === 'keep') state.events.push({ type: 'keepLost', tick: state.tick, playerId: target.ownerId });
 }
 
 function buildTargetGrid(state: GameState): TargetGrid {

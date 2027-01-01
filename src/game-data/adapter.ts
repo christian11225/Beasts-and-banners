@@ -133,6 +133,7 @@ function mapBuilding(definition: BuildingDefinition): BuildingRules {
     maxHealth: definition.health,
     sight: definition.sightTiles,
     buildRadius: definition.buildRadiusTiles,
+    ignoresBuildRange: definition.ignoresBuildRange,
     width: definition.footprint.width,
     height: definition.footprint.height,
     requiresRoles: definition.requiresRoles.map(mapRole),

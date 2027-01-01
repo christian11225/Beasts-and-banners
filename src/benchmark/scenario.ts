@@ -66,8 +66,25 @@ export const BENCHMARK_SEED = 0x5eed1234;
 export const EXTRA_COMPANIES_PER_PLAYER = 28;
 /** Four active Houses raise the normal base cap from 10 to 30 for this setup. */
 export const BENCHMARK_HOUSES_PER_PLAYER = 4;
-/** Hard requirement from the benchmark brief. */
-export const MIN_VISIBLE_SOLDIER_SPRITES = 1000;
+/**
+ * Sustained on-screen member-sprite requirement for every measurement sample.
+ *
+ * Re-baselined from 1,000 to 800 with explicit owner approval after the
+ * feedback-round gameplay changes (AI defensive wall lines on every difficulty,
+ * 300-gold Base Camps with an 8-tile radius, Keep at 3,000 HP with elimination
+ * only when all non-wall/gate buildings are gone). Measured on this exact
+ * deterministic scenario before the change: min 1,010 (old rules) versus min
+ * 819 (new rules, all features active). Isolation runs showed the AI wall
+ * lines account for ~160 sprites (they divert attackers to the bases, which is
+ * their intended behavior) and the more expensive camps for ~28; Keep HP, the
+ * new elimination rule and the Gold Cart routing changes had no measurable
+ * effect. More pre-placed companies are not possible: 28 extra companies plus
+ * the initial company and scout already consume all 30 real army places.
+ * All other requirements are unchanged: eight active slots, real AI, fixed
+ * camera, both designed zones with sustained real attacks, changing routes and
+ * deterministic replay. See docs/benchmark-results.md and docs/verification.md.
+ */
+export const MIN_VISIBLE_SOLDIER_SPRITES = 800;
 /** Measurement window after warmup. */
 export const MEASUREMENT_SECONDS = 120;
 export const BENCHMARK_WARMUP_TICKS = 2700;

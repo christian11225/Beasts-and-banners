@@ -267,7 +267,7 @@ describe('benchmark metrics', () => {
 
 describe('headless benchmark scenario (long run)', () => {
   it(
-    'keeps the match alive, the AI active, battles in multiple locations and >= 1000 on-screen member sprites',
+    'keeps the match alive, the AI active, battles in multiple locations and sustains the documented on-screen sprite load',
     { timeout: 240_000 },
     () => {
       const result = runHeadlessBenchmark({ maxTicks: BENCHMARK_MEASUREMENT_END_TICK, sampleEvery: 300, bestCameraStep: 8 });

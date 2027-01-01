@@ -276,6 +276,10 @@ export class GameSession {
         const player = view.players.find((candidate) => candidate.id === event.playerId);
         if (event.playerId === this.humanId && !this.eliminationShown) this.showElimination();
         else this.notify(`${player?.name ?? 'A player'} has been eliminated.`, 'info');
+      } else if (event.type === 'keepLost') {
+        if (event.playerId === this.humanId) {
+          this.notify('Your Keep has fallen! Fight on from your other buildings and Base Camps — you are only eliminated when every building except walls and gates is destroyed.', 'error');
+        }
       } else if (event.type === 'matchEnd') this.showResults();
     }
     this.sidebarDirty = true;
@@ -554,6 +558,21 @@ export class GameSession {
       return;
     }
     if ((this.mode === 'attackMove' || this.mode === 'patrol') && !this.spectating) {
+      // A + click on a visible enemy is an explicit attack order for every
+      // selected company, not an attack-move destination: the clicked target
+      // is retained instead of whichever enemy the companies happen to see first.
+      if (this.mode === 'attackMove') {
+        const view = this.simulation.getView(this.viewPlayerId);
+        const target = this.renderer.pickEntity(view, event.clientX, event.clientY);
+        const targetOwner = target ? view.players.find((player) => player.id === target.ownerId) : undefined;
+        const ownTeam = view.players.find((player) => player.id === this.humanId)?.team;
+        if (target && targetOwner && targetOwner.team !== ownTeam && !view.selectedLastSeen.has(target.id)) {
+          const unitIds = view.units.filter((unit) => unit.ownerId === this.humanId && this.selected.has(unit.id)).map((unit) => unit.id);
+          this.issue({ type: 'attack', playerId: this.humanId, unitIds, targetId: target.id, queued: event.shiftKey });
+          this.cancelModes();
+          return;
+        }
+      }
       this.issueGroupOrder(this.mode, point, event.shiftKey);
       if (this.mode === 'attackMove' || !event.shiftKey) this.cancelModes();
       return;
@@ -571,6 +590,7 @@ export class GameSession {
     }
     this.hover = this.renderer.screenToTile(event.clientX, event.clientY);
     this.renderer.setHover(this.hover);
+    this.updateHoverTarget(event);
     if (this.leftDrag) {
       const local = this.localPoint(event);
       this.leftDrag.currentX = local.x;
@@ -588,6 +608,20 @@ export class GameSession {
       this.wallPoints = this.mode === 'gate' ? [this.wallStart] : this.straightWallLine(this.wallStart, { x: Math.round(this.hover.x), y: Math.round(this.hover.y) }).points;
     }
     this.updatePlacementPreview();
+  }
+
+  /** Highlights the hostile entity under the cursor while in Attack Move mode. */
+  private updateHoverTarget(event: PointerEvent): void {
+    if (this.mode !== 'attackMove' || this.spectating) {
+      this.renderer.setHoverTarget(undefined);
+      return;
+    }
+    const view = this.simulation.getView(this.viewPlayerId);
+    const entity = this.renderer.pickEntity(view, event.clientX, event.clientY);
+    const owner = entity ? view.players.find((player) => player.id === entity.ownerId) : undefined;
+    const ownTeam = view.players.find((player) => player.id === this.humanId)?.team;
+    const hostile = entity && owner && owner.team !== ownTeam && !view.selectedLastSeen.has(entity.id);
+    this.renderer.setHoverTarget(hostile ? entity.id : undefined);
   }
 
   private onPointerUp(event: PointerEvent): void {
@@ -798,7 +832,7 @@ export class GameSession {
     this.mode = mode;
     this.viewport.classList.toggle('targeting', mode !== 'none');
     this.placementHint.classList.toggle('hidden', mode === 'none');
-    if (mode === 'attackMove') this.placementHint.textContent = 'Attack Move: click a destination. Shift queues the order.';
+    if (mode === 'attackMove') this.placementHint.textContent = 'Attack Move: click a destination, or click an enemy to attack that exact target with all selected companies. Shift queues the order.';
     else if (mode === 'patrol') this.placementHint.textContent = 'Patrol: click a waypoint. Shift+click adds waypoints to the loop.';
     this.sidebarDirty = true;
   }
@@ -812,6 +846,7 @@ export class GameSession {
     this.viewport.classList.remove('targeting');
     this.placementHint.classList.add('hidden');
     this.renderer.setPlacement(undefined);
+    this.renderer.setHoverTarget(undefined);
     this.sidebarDirty = true;
   }
 
@@ -1020,7 +1055,7 @@ export class GameSession {
     const actions = allies.length > 0
       ? '<button class="primary-button" data-modal="spectate" data-autofocus>Spectate Allies</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button>'
       : '<button class="secondary-button" data-modal="exit" data-autofocus>Back to Skirmish</button>';
-    this.openModal(`<div class="dialog-panel"><h2>Your Keep Has Fallen</h2><p>Your production and troops are removed. Your team can still win through its remaining allies.</p><div class="button-row">${actions}</div></div>`, 'elimination', 'Your Keep Has Fallen');
+    this.openModal(`<div class="dialog-panel"><h2>Eliminated</h2><p>All your buildings have been destroyed. Your production and troops are removed. Your team can still win through its remaining allies.</p><div class="button-row">${actions}</div></div>`, 'elimination', 'Eliminated');
   }
 
   private showResults(): void {
@@ -1031,7 +1066,7 @@ export class GameSession {
     const human = summary.players.find((player) => player.playerId === this.humanId)!;
     const won = summary.winningTeam !== 'draw' && summary.winningTeam === this.simulation.state.players[this.humanId].team;
     const title = summary.winningTeam === 'draw' ? 'Draw' : won ? 'Victory' : 'Defeat';
-    this.openModal(`<div class="dialog-panel"><div class="title-kicker">Conquest Result</div><h2>${title}</h2><p>${summary.winningTeam === 'draw' ? 'All remaining teams fell in the same simulation tick.' : `Team ${Number(summary.winningTeam) + 1} destroyed every opposing Keep.`}</p>
+    this.openModal(`<div class="dialog-panel"><div class="title-kicker">Conquest Result</div><h2>${title}</h2><p>${summary.winningTeam === 'draw' ? 'All remaining teams fell in the same simulation tick.' : `Team ${Number(summary.winningTeam) + 1} destroyed every opposing building.`}</p>
       <div class="result-stats"><div class="result-stat"><small>Match duration</small><strong>${formatTime(summary.tick, this.registry.balance.ticksPerSecond)}</strong></div><div class="result-stat"><small>Gold mined</small><strong>${formatGold(human.stats.goldMined)}</strong></div><div class="result-stat"><small>Companies trained / lost</small><strong>${human.stats.companiesTrained} / ${human.stats.companiesLost}</strong></div><div class="result-stat"><small>Buildings destroyed / lost</small><strong>${human.stats.buildingsDestroyed} / ${human.stats.buildingsLost}</strong></div></div>
       <div class="button-row"><button class="primary-button" data-modal="rematch" data-autofocus>Rematch</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`, 'results', title);
   }

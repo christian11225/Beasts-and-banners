@@ -272,6 +272,8 @@ export interface BuildingDefinition {
   weapon: WeaponDefinition | null;
   /** Build radius granted in tiles; 0 for buildings that grant none. */
   buildRadiusTiles: number;
+  /** True for Base Camps: they may be placed outside every friendly build range (still inside visible territory). */
+  ignoresBuildRange: boolean;
   /** Whether the finished building blocks movement (walls, gates, main). */
   blocksMovement: boolean;
   /** Whether the building appears in the build menu. */

@@ -144,6 +144,8 @@ interface RoleStats {
   footprint: { width: number; height: number };
   requiresRoles: readonly BuildingRole[];
   buildRadiusTiles: number;
+  /** Optional: placement ignores the friendly build-range requirement (Base Camps). */
+  ignoresBuildRange?: boolean;
   blocksMovement: boolean;
   canBeBuilt: boolean;
   isStartingBuilding: boolean;
@@ -163,7 +165,7 @@ const ROLE_STATS: Record<BuildingRole, RoleStats> = {
   main: {
     price: 0,
     buildTicks: 0,
-    health: 5000,
+    health: 3000,
     sightTiles: 10,
     footprint: { width: 3, height: 3 },
     requiresRoles: [],
@@ -177,7 +179,7 @@ const ROLE_STATS: Record<BuildingRole, RoleStats> = {
     weapon: null,
     targetRole: 'structure',
     tooltip:
-      'Central construction hub and elimination target. Grants build radius. Cannot be sold, moved or rebuilt within the match; destroying it eliminates its owner.',
+      'Central construction hub. Grants build radius. Cannot be sold, moved or rebuilt within the match. If it falls you fight on from your other buildings: you are only eliminated when every building except walls and gates is destroyed.',
     strongAgainst: [],
     weakAgainst: SIEGE_WEAK,
   },
@@ -263,13 +265,16 @@ const ROLE_STATS: Record<BuildingRole, RoleStats> = {
     weakAgainst: SIEGE_WEAK,
   },
   expansion: {
-    price: 180,
+    price: 300,
     buildTicks: 200,
     health: 600,
     sightTiles: 9,
     footprint: { width: 1, height: 1 },
-    requiresRoles: ['main'],
-    buildRadiusTiles: 12,
+    // No main-building requirement: a Keep-less player must be able to place
+    // their first Base Camp to keep fighting.
+    requiresRoles: [],
+    buildRadiusTiles: 8,
+    ignoresBuildRange: true,
     blocksMovement: true,
     canBeBuilt: true,
     isStartingBuilding: false,
@@ -279,7 +284,7 @@ const ROLE_STATS: Record<BuildingRole, RoleStats> = {
     weapon: null,
     targetRole: 'structure',
     tooltip:
-      'Forward base camp. Place it inside an existing build range, then chain camps toward new land and gold. Grants sight and a 12-tile build radius; does not shoot.',
+      'Forward base camp. Place it anywhere in visible territory, even outside existing build range, and chain camps toward new land and gold. Grants sight and an 8-tile build radius; does not shoot. Counts as a main building for construction requirements, so you can keep building after your Keep has fallen.',
     strongAgainst: [],
     weakAgainst: SIEGE_WEAK,
   },
@@ -552,6 +557,7 @@ function building(faction: FactionId, role: BuildingRole): BuildingDefinition {
     produces: producesFor(faction, role),
     weapon: stats.weapon,
     buildRadiusTiles: stats.buildRadiusTiles,
+    ignoresBuildRange: stats.ignoresBuildRange ?? false,
     blocksMovement: stats.blocksMovement,
     canBeBuilt: stats.canBeBuilt,
     isStartingBuilding: stats.isStartingBuilding,

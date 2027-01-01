@@ -39,6 +39,12 @@ unload cannot fit keeps its remaining cargo; it never deletes gold or overfills 
 vault. Building another storage building or spending gold opens space for the next
 unload.
 
+Gold Carts without an explicit yard order deliver to the active Gold Yard nearest
+to their gold vein and re-evaluate that choice at the end of every loading stop, so
+a newly built yard closer to the gold shortens the route immediately. Right-clicking
+a Gold Yard with a cart selected locks it to that yard; replacement after a yard is
+destroyed also goes to the yard nearest to the vein, not the first one built.
+
 Active build/production orders reserve their possible refund against capacity.
 Cancellation still owes exactly 100% before start or 75% after start. If destruction
 removed the necessary capacity, only the amount that fits is paid immediately and
@@ -68,18 +74,29 @@ capped army can still contain cavalry, beasts and siege.
 | Think interval | 90 ticks / 4.5 s | 35 ticks / 1.75 s | 25 ticks / 1.25 s |
 | First military production | 600 ticks / 30 s | 240 ticks / 12 s | 180 ticks / 9 s |
 | Production interval | 360 ticks / 18 s | 200 ticks / 10 s | 180 ticks / 9 s |
-| Military population cap | 6 | 14 | 16 |
+| Military population cap | 8 | 14 | 16 |
 | Maximum queued military orders | 1 | 2 | 3 |
 | First attack window | 1,800 ticks / 90 s | 450 ticks / 22.5 s | 300 ticks / 15 s |
 | Attack interval | 1,800 ticks / 90 s | 600 ticks / 30 s | 480 ticks / 24 s |
 | Attack threshold / group size | 2 / 1 | 3 / 6 | 3 / 7 |
+| Defensive wall line (incl. gate) | 5 segments | 7 segments | 9 segments |
+| Wall line cooldown | 1,200 ticks / 60 s | 900 ticks / 45 s | 700 ticks / 35 s |
+| Defense leash (Easy) | 8 tiles | — | — |
 
-Easy builds only basic infantry/ranged companies, uses a leashed defensive
-attack-move near its Keep, may build a light tower when threatened, does not
-assist allied attacks and only raids a visible unit within 14 tiles with one
-company. Consequently, Easy can remain very passive against a distant idle player;
-this defensive bias is intentional but remains a playtest-tuning point. Normal and
+Easy builds basic infantry/ranged companies plus cavalry from a heavy production
+building, uses a leashed defensive attack-move near its home anchor, builds one
+preventive light tower and up to three when threatened, does not assist allied
+attacks and only raids a visible unit within 14 tiles with one company.
+Consequently, Easy can remain passive against a distant idle player; this
+defensive bias is intentional but remains a playtest-tuning point. Normal and
 Hard retain a home reserve instead of sending every company.
+
+Every difficulty builds a straight defensive wall line with a gate in the middle,
+facing the nearest explored enemy start, in front of its home anchor (Keep, or a
+Base Camp when the Keep has fallen). Walls are only planned once the AI has an
+active Barracks and at least `attack threshold + 2` military companies, and unit
+production gets gold priority, so walls never delay the opening economy or the
+advanced tech tree. Own and allied units pass through the gate.
 All difficulties select targets through the same fog-filtered view as the human:
 current enemies must be visible, buildings may be remembered only as last-seen
 positions, and unexplored starts are not attack destinations. Scouts explore the
@@ -213,12 +230,12 @@ from the map outside the shared build queue.
 
 | Role | Humans | Orcs | Elves | Cost | Build | HP | Sight | Footprint | Requires | Build radius |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Main | Keep | Warhold | Highgrove | — | — | 5000 | 10 | 3×3 | — | 14 |
+| Main | Keep | Warhold | Highgrove | — | — | 3000 | 10 | 3×3 | — | 14 |
 | Gold drop-off | Gold Yard | Spoils Yard | Gold Exchange | 250 | 15 s | 1200 | 7 | 3×2 | Main | — |
 | Basic production | Barracks | War Camp | Warden Hall | 180 | 12 s | 1000 | 7 | 2×2 | Main | — |
 | Heavy production | Royal Stables | Runeforge | Beast Grove | 300 | 18 s | 1400 | 7 | 3×2 | Basic prod. | — |
 | Siege production | Siege Workshop | Scrapworks | Thornwright Lodge | 320 | 20 s | 1100 | 7 | 3×2 | Basic prod. | — |
-| Expansion | Base Camp | Raid Camp | Grove Camp | 180 | 10 s | 600 | 9 (10.8 elves) | 1×1 | Main | 12 |
+| Expansion | Base Camp | Raid Camp | Grove Camp | 300 | 10 s | 600 | 9 (10.8 elves) | 1×1 | — | 8 |
 | Housing | House | Bone Hut | Grove Home | 100 | 9 s | 500 | 6 | 2×2 | Main | — |
 | Storage | Treasury | Spoils Hoard | Gold Vault | 225 | 15 s | 900 | 7 | 3×2 | Gold drop-off | — |
 | Light tower | Arrow Tower | Spike Tower | Thorn Tower | 150 | 10 s | 500 | 8 | 1×1 | Main | — |
@@ -226,8 +243,12 @@ from the map outside the shared build queue.
 | Wall | Stone Wall | Timber Wall | Living Wall | 20 | 2 s | 400 | 2 | 1×1 | Main | — |
 | Gate | Iron Gate | Skull Gate | Thorn Gate | 100 | 6 s | 900 | 3 | 1×1 | Main | — |
 
-- The **main building** is the starting building and the elimination target: destroying
-  it eliminates its owner. It cannot be sold, moved or rebuilt within the match.
+- The **main building** is the starting building. Destroying it no longer eliminates
+  its owner: a player is only eliminated when every building except **walls and
+  gates** is destroyed (buildings under construction still count). A Keep-less
+  player fights on from its remaining buildings and Base Camps. The Keep cannot be
+  sold, moved or rebuilt within the match; eliminated players leave no structures
+  behind, so surviving walls and gates are removed instead of blocking the map.
 - A **Gold Yard** includes one free Gold Cart when it completes; replacement carts
   cost 100 gold and are trained at the yard.
 - **Housing** adds 5 army places while active, up to the central maximum of 30.
@@ -235,9 +256,12 @@ from the map outside the shared build queue.
   are blocked until used plus reserved places fit again.
 - **Storage** adds 1,500 finite gold capacity while active. Storage is never
   infinite: a full player must spend gold or construct another storage building.
-- **Base Camps / Raid Camps / Grove Camps** extend visible build range by 12 tiles
-  but must themselves be placed inside existing friendly build range. Allied vision
-  grants no building rights. Placement mode draws the actual range outline.
+- **Base Camps / Raid Camps / Grove Camps** cost 300 gold and grant an 8-tile build
+  radius. They may be placed **anywhere in currently visible territory**, even
+  outside every friendly build range, so they work as a second main building.
+  They also satisfy the main-building requirement of other buildings, which lets a
+  Keep-less player keep constructing. Allied vision grants no building rights.
+  Placement mode draws the actual range outline.
 - **Gates** open automatically for own and allied units; enemies must use an open
   gate, destroy it, or drive around.
 - Elven Grove Camp sight includes the ×1.2 faction bonus (base 9).

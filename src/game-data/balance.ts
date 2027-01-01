@@ -103,13 +103,16 @@ export const AI_BALANCE = {
   attackTicks: { easy: 1800, normal: 600, hard: 480 },
   initialAttackTicks: { easy: 1800, normal: 450, hard: 300 },
   armyThreshold: { easy: 2, normal: 3, hard: 3 },
-  populationCap: { easy: 6, normal: 14, hard: 16 },
+  populationCap: { easy: 8, normal: 14, hard: 16 },
   maxQueuedOrders: { easy: 1, normal: 2, hard: 3 },
   attackGroupSize: { easy: 1, normal: 6, hard: 7 },
   easy: {
     raidRangeTiles: 14,
-    defenseLeashTiles: 6,
+    defenseLeashTiles: 8,
   },
+  /** Defensive wall line in front of the home anchor, including one gate. */
+  wallSegments: { easy: 5, normal: 7, hard: 9 },
+  wallCooldownTicks: { easy: 1200, normal: 900, hard: 700 },
 } as const;
 
 export type BalanceConfig = typeof BALANCE;

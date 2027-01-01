@@ -633,7 +633,7 @@ describe('building definitions', () => {
       basicProduction: 180,
       heavyProduction: 300,
       siegeProduction: 320,
-      expansion: 180,
+      expansion: 300,
       housing: 100,
       storage: 225,
       lightTower: 150,
@@ -663,7 +663,7 @@ describe('building definitions', () => {
       expect(getBuildingByRole(faction, 'siegeProduction').requiresRoles).toEqual([
         'basicProduction',
       ]);
-      expect(getBuildingByRole(faction, 'expansion').requiresRoles).toEqual(['main']);
+      expect(getBuildingByRole(faction, 'expansion').requiresRoles).toEqual([]);
       expect(getBuildingByRole(faction, 'housing').requiresRoles).toEqual(['main']);
       expect(getBuildingByRole(faction, 'storage').requiresRoles).toEqual(['goldDropOff']);
       expect(getBuildingByRole(faction, 'lightTower').requiresRoles).toEqual(['main']);
@@ -676,6 +676,7 @@ describe('building definitions', () => {
   it('marks the main building as the non-buildable, non-sellable start building', () => {
     for (const faction of FACTION_IDS) {
       const main = getBuildingByRole(faction, 'main');
+      expect(main.health).toBe(3000);
       expect(main.isStartingBuilding).toBe(true);
       expect(main.canBeBuilt).toBe(false);
       expect(main.isSellable).toBe(false);
@@ -743,6 +744,21 @@ describe('building definitions', () => {
     expect(getUnitsProducedBy(getBuildingByRole('elves', 'siegeProduction').id).map((u) => u.id)).toEqual([
       'thorn-ballista',
     ]);
+  });
+
+  it('lets Base Camps be placed outside build range with a smaller radius than the Keep', () => {
+    for (const faction of FACTION_IDS) {
+      const camp = getBuildingByRole(faction, 'expansion');
+      const main = getBuildingByRole(faction, 'main');
+      expect(camp.ignoresBuildRange).toBe(true);
+      expect(camp.price).toBe(300);
+      expect(camp.buildRadiusTiles).toBe(8);
+      expect(camp.buildRadiusTiles).toBeLessThan(main.buildRadiusTiles);
+      expect(main.ignoresBuildRange).toBe(false);
+      for (const building of getBuildingsForFaction(faction)) {
+        if (building.role !== 'expansion') expect(building.ignoresBuildRange).toBe(false);
+      }
+    }
   });
 
   it('gives towers weapons, the expansion none, and walls/gates short build times', () => {

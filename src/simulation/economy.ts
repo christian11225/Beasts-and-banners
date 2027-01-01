@@ -15,6 +15,7 @@ import {
   spawnUnit,
 } from './state';
 import type {
+  BuildingEntity,
   CommandResult,
   GameState,
   PlayerState,
@@ -51,6 +52,14 @@ function requirementError(
 ): string | undefined {
   const roles = new Set<BuildingRole>([...multiple, ...(single ? [single] : [])]);
   for (const role of roles) {
+    // A Base Camp counts as a main building for construction requirements, so
+    // a player whose Keep has fallen can keep building from its camps.
+    if (role === 'keep') {
+      if (!hasActiveRole(state, registry, playerId, 'keep') && !hasActiveRole(state, registry, playerId, 'outpost')) {
+        return 'Requires an active Keep or Base Camp.';
+      }
+      continue;
+    }
     if (!hasActiveRole(state, registry, playerId, role)) return `Requires an active ${role} building.`;
   }
   return undefined;
@@ -152,7 +161,9 @@ export function validatePlacement(
     const sourceRules = registry.getBuilding(source.typeId);
     return distance(center, buildingCenter(source)) <= (sourceRules?.buildRadius ?? 0);
   });
-  if (!inBuildRange) return 'Placement is outside your own Keep or Outpost build range.';
+  // Base Camps are the expansion tool: they may be placed outside every
+  // friendly build range, as long as the tiles are currently visible.
+  if (!rules.ignoresBuildRange && !inBuildRange) return 'Placement is outside your own Keep or Outpost build range.';
   return requirementError(state, registry, playerId, rules.requires, rules.requiresRoles);
 }
 
@@ -175,7 +186,9 @@ export function placeBuilding(state: GameState, registry: RulesRegistry, playerI
     const cart = registry.unitsForFaction(player.faction).find((unit) => unit.canHarvest);
     for (let index = 0; cart && index < rules.includedHarvesters; index += 1) {
       const unit = spawnUnit(state, registry, playerId, cart.id, buildingCenter(building), false);
-      assignHarvest(state, registry, unit, undefined, building.id);
+      // Automatic assignment: the cart picks the yard nearest to its vein and
+      // re-evaluates each trip. Players can lock a cart via right-click on a yard.
+      assignHarvest(state, registry, unit);
     }
   }
   return ok();
@@ -326,7 +339,7 @@ export function updateProduction(state: GameState, registry: RulesRegistry): voi
     if (unit.maxMembers > 1) player.stats.companiesTrained += 1;
     building.queue.shift();
     state.events.push({ type: 'unitReady', tick: state.tick, playerId: player.id, unitId: unit.id, unitTypeId: unit.typeId });
-    if (unitRules.canHarvest) assignHarvest(state, registry, unit, undefined, building.id);
+    if (unitRules.canHarvest) assignHarvest(state, registry, unit);
     else if (building.rallyPoint) assignOrder(state, unit, makeOrder(state, 'move', building.rallyPoint));
   }
 }
@@ -393,6 +406,23 @@ function reachableVein(state: GameState, registry: RulesRegistry, unit: UnitEnti
   return undefined;
 }
 
+/**
+ * Picks the active drop-off yard nearest to the gold vein the cart is working,
+ * so a newly built yard closer to the gold actually shortens the route. Ties
+ * break on the lower building id for deterministic play.
+ */
+function pickDropoffYard(state: GameState, registry: RulesRegistry, unit: UnitEntity, vein?: Point): BuildingEntity | undefined {
+  const reference = vein ?? unit;
+  return state.buildings
+    .filter((building) => {
+      if (building.ownerId !== unit.ownerId || !building.active || building.constructionRemaining > 0) return false;
+      return registry.getBuilding(building.typeId)?.role === 'goldYard';
+    })
+    .sort((a, b) => (
+      distanceSquared(buildingCenter(a), reference) - distanceSquared(buildingCenter(b), reference) || a.id - b.id
+    ))[0];
+}
+
 function findPathForHarvest(grid: ReturnType<typeof createPathGrid>, from: Point, to: Point): boolean {
   return findPath(grid, from, to).length > 0;
 }
@@ -416,17 +446,20 @@ export function assignHarvest(
     if (building.ownerId !== unit.ownerId || !building.active || building.constructionRemaining > 0) return false;
     return registry.getBuilding(building.typeId)?.role === 'goldYard';
   });
-  const yard = yards.find((candidate) => candidate.id === yardId)
-    ?? yards.sort((a, b) => distanceSquared(unit, buildingCenter(a)) - distanceSquared(unit, buildingCenter(b)))[0];
-  if (!yard) return fail('Build a Gold Yard before assigning a Gold Cart.');
+  if (yards.length === 0) return fail('Build a Gold Yard before assigning a Gold Cart.');
   const requested = veinId === undefined ? undefined : state.map.goldVeins.find((vein) => vein.id === veinId);
   if (requested && (!isTileExplored(state, player.id, requested) || requested.amount <= 0)) return fail('That gold vein is unknown or depleted.');
   const vein = requested ?? reachableVein(state, registry, unit);
   if (!vein) return fail('No known reachable gold vein. Scout or expand toward a new vein.');
+  // An explicitly clicked yard stays authoritative; otherwise the cart uses
+  // the yard nearest to the vein rather than the first or nearest-to-cart one.
+  const yard = yards.find((candidate) => candidate.id === yardId) ?? pickDropoffYard(state, registry, unit, vein);
+  if (!yard) return fail('Build a Gold Yard before assigning a Gold Cart.');
   if (queued && unit.orders.length > 0) {
     const order = makeOrder(state, 'harvest', vein);
     order.targetId = vein.id;
     order.yardId = yard.id;
+    order.yardExplicit = yardId !== undefined;
     unit.orders.push(order);
     return ok();
   }
@@ -440,6 +473,7 @@ export function assignHarvest(
   const order = makeOrder(state, 'harvest', vein);
   order.targetId = vein.id;
   order.yardId = yard.id;
+  order.yardExplicit = yardId !== undefined;
   unit.orders = [order];
   unit.pathRevision = -1;
   return ok();
@@ -462,7 +496,7 @@ export function updateHarvest(state: GameState, registry: RulesRegistry): void {
       const activeOrder = unit.orders[0];
       if (activeOrder?.type === 'harvest') {
         const remaining = unit.orders.slice(1);
-        const result = assignHarvest(state, registry, unit, activeOrder.targetId, activeOrder.yardId);
+        const result = assignHarvest(state, registry, unit, activeOrder.targetId, activeOrder.yardExplicit ? activeOrder.yardId : undefined);
         if (result.ok) unit.orders.push(...remaining);
         else {
           unit.orders.shift();
@@ -480,8 +514,8 @@ export function updateHarvest(state: GameState, registry: RulesRegistry): void {
     }
     let yard = getBuilding(state, unit.yardId ?? -1);
     if (!yard || !yard.active || registry.getBuilding(yard.typeId)?.role !== 'goldYard') {
-      const replacement = state.buildings.find((building) => building.ownerId === unit.ownerId
-        && building.active && registry.getBuilding(building.typeId)?.role === 'goldYard');
+      const currentVein = state.map.goldVeins.find((candidate) => candidate.id === unit.veinId);
+      const replacement = pickDropoffYard(state, registry, unit, currentVein);
       if (!replacement) {
         unit.harvestPhase = undefined;
         clearOrders(unit);
@@ -530,6 +564,18 @@ export function updateHarvest(state: GameState, registry: RulesRegistry): void {
       if (unit.harvestTimer <= 0) {
         unit.carryingGold = Math.min(rules.cargoCapacity ?? registry.balance.cartCapacity, vein.amount);
         vein.amount -= unit.carryingGold;
+        // Reconsider the drop-off for the new trip unless the player explicitly
+        // locked this cart to a yard: a yard built closer to the vein should
+        // shorten the route immediately instead of staying on the first yard.
+        const activeOrder = unit.orders[0];
+        if (activeOrder?.type !== 'harvest' || !activeOrder.yardExplicit) {
+          const best = pickDropoffYard(state, registry, unit, vein);
+          if (best && best.id !== yard.id) {
+            // The next tick reads the yard back via unit.yardId.
+            unit.yardId = best.id;
+            if (activeOrder?.type === 'harvest') activeOrder.yardId = best.id;
+          }
+        }
         unit.harvestPhase = 'toYard';
         unit.pathRevision = -1;
       }
@@ -586,9 +632,11 @@ export function autoPlaceAiBuilding(state: GameState, registry: RulesRegistry, p
   const order = player.buildQueue[0];
   if (!order || order.status !== 'awaitingPlacement') return fail('No building is awaiting placement.');
   const rules = registry.getBuilding(order.buildingTypeId)!;
-  const keep = state.buildings.find((building) => building.ownerId === playerId && registry.getBuilding(building.typeId)?.role === 'keep');
-  if (!keep) return fail('No Keep is available.');
-  const center = preferred ?? buildingCenter(keep);
+  // Anchor on the Keep, or on a Base Camp when the Keep has fallen; the start
+  // position is the last resort so a Keep-less player can still expand.
+  const anchor = state.buildings.find((building) => building.ownerId === playerId && building.active
+    && (registry.getBuilding(building.typeId)?.role === 'keep' || registry.getBuilding(building.typeId)?.role === 'outpost'));
+  const center = preferred ?? (anchor ? buildingCenter(anchor) : player.start);
   const centerX = Math.floor(center.x);
   const centerY = Math.floor(center.y);
   for (let radius = 0; radius <= 10; radius += 1) {

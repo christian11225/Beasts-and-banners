@@ -67,6 +67,8 @@ export interface BuildingRules {
   maxHealth: number;
   sight: number;
   buildRadius: number;
+  /** Base Camps may be placed outside every friendly build range (visible tiles only). */
+  ignoresBuildRange: boolean;
   width: number;
   height: number;
   requires?: BuildingRole;

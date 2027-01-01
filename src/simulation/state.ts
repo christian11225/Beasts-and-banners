@@ -125,6 +125,7 @@ export function createInitialState(config: SkirmishConfig, map: SimulationMap, r
       nextThinkTick: 20 + id * 3,
       nextScoutTick: 40 + id * 5,
       nextProductionTick: 0,
+      nextWallTick: 0,
       attackTick: 0,
       lastArmySize: 0,
       stuckTicks: 0,
@@ -332,6 +333,19 @@ export function releaseBuildingQueue(state: GameState, registry: RulesRegistry, 
   building.queue = [];
 }
 
+/**
+ * True while the player still has at least one building that counts for
+ * Conquest. Walls and gates are excluded: a player is only eliminated when
+ * every other building (including ones still under construction) is gone.
+ */
+export function hasNonPassageBuildings(state: GameState, registry: RulesRegistry, playerId: number): boolean {
+  return state.buildings.some((building) => {
+    if (building.ownerId !== playerId) return false;
+    const role = registry.getBuilding(building.typeId)?.role;
+    return role !== 'wall' && role !== 'gate';
+  });
+}
+
 export function eliminatePlayer(state: GameState, playerId: number): void {
   const player = state.players[playerId];
   if (!player || player.eliminated) return;
@@ -351,6 +365,10 @@ export function eliminatePlayer(state: GameState, playerId: number): void {
     building.active = false;
     building.targetId = undefined;
   }
+  // Eliminated players leave no structures behind: surviving walls and gates
+  // would otherwise keep blocking movement and remain attackable ghosts.
+  state.buildings = state.buildings.filter((building) => building.ownerId !== playerId);
+  state.navigationRevision += 1;
   state.events.push({ type: 'eliminated', tick: state.tick, playerId });
 }
 

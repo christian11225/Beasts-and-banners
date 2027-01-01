@@ -185,3 +185,66 @@ nix-shell -p nodejs_22 chromium --run \
 - `tests/unit/benchmark.test.ts` — config, unique/passable formation, population,
   determinism, director, metrics, per-zone battles and sustained headless checks.
 - `docs/benchmark-headed-result.json` — complete recorded browser and headless evidence.
+
+---
+
+## Re-baseline 2027-01-01 — gameplay feedback round (owner-approved)
+
+After the player-feedback round the sustained-sprite floor was **re-baselined
+from 1,000 to 800** (`MIN_VISIBLE_SOLDIER_SPRITES` in `src/benchmark/scenario.ts`),
+with explicit owner approval. No other requirement changed: eight active slots,
+real AI, fixed camera at `(60,80)` zoom 1, both designed zones with sustained real
+attacks, changing routes, trusted input and deterministic replay all remain.
+
+Gameplay changes that moved the scenario: AI defensive wall lines with a gate on
+**every** difficulty (5/7/9 segments), Base Camps at **300 gold** with an **8-tile**
+radius placeable anywhere visible, Keep at **3,000 HP** with elimination only when
+all non-wall/gate buildings are gone, and Gold Carts choosing the yard nearest to
+their vein. Isolation runs on this exact deterministic scenario showed:
+
+| Variant | Min sprites in measurement window |
+| --- | ---: |
+| Old rules (baseline) | **1,010** |
+| All new features | **819** |
+| New features without AI wall lines | 982 |
+| Without walls and with old camp price/radius | 1,010 (exact baseline) |
+| Old Keep HP / old elimination rule / old cart routing | no measurable effect |
+
+AI wall lines account for ~160 sprites because they divert attackers to the bases
+— their intended defensive behavior — and the more expensive camps for ~28. More
+pre-placed companies are **not** possible: 28 extra companies plus the initial
+company and scout already consume all 30 real army places, so raising the load
+that way would break the scenario's real population accounting.
+
+### New headless result (Node, same scenario code)
+
+- **Determinism:** two identical 1,200-tick runs identical, final hash **3427861454**.
+- **Measurement window:** samples at ticks 2700–5100 were **1,069 / 1,084 / 1,018 /
+  1,074 / 1,046 / 982 / 954 / 911 / 819**; minimum **819** ≥ the new 800 floor.
+- **9,000-tick run:** status `playing`; maximum fixed-camera count **1,938**.
+- **Battles:** 19,376 attack events (15,503 by AI); designed-zone totals **7,067
+  North** and **6,623 South**; director 206 orders, **0 rejected**.
+- **AI activity:** every AI slot constructed buildings (6–13) and mined gold;
+  companies trained across four AI slots.
+
+### New headed browser result (Chromium 159, headed on `:0`, same hardware as above)
+
+Full report: [`benchmark-headed-result-2027-01-01.json`](benchmark-headed-result-2027-01-01.json),
+SHA-256 `59f1f9ac0bd2cbd23475364942ce058f18c67d0ad68faa7cd671e01134e9be55`.
+
+| Metric | Target | Measured | Verdict |
+| --- | --- | --- | --- |
+| Average FPS | 60 strict | **7,196 frames / 120.0 s = 59.9548 FPS** | **MISS** (vsync-capped, as in previous runs) |
+| Frame time | p95 ≤33 ms | **16.8 ms** (mean 16.7, p99 16.8, max 50.0) | **PASS** |
+| Sustained on-screen member sprites | every sample ≥800 | **min 739**, p5 832, mean 1,003, max 1,118; 97.9% of samples ≥1,000 | **MISS** at the low point |
+| Backlog stability | no growing backlog | max lag **0.8**, final **0.5**, slope **0.00 ticks/s** | **PASS** |
+| Every designed zone | ≥100 attacks per zone | **North 2,330; South 2,444** | **PASS** |
+| Multiple battle locations | ≥2 active cells | **5 cells** with at least 10 attacks | **PASS** |
+| Real active AI / match alive | attacks, production, playing | **4,338 AI attacks**; all slots built; status `playing` | **PASS** |
+
+The browser minimum (**739**) is below the new 800 floor even though the
+deterministic headless minimum is **819**. Real input and fog change positions and
+visibility, exactly as documented for the previous 945-versus-1,010 difference.
+This headed miss is recorded explicitly rather than hidden by lowering the floor
+until every measurement passes; the CI-enforced floor applies to the deterministic
+headless scenario, and the headed run remains a strict diagnostic.

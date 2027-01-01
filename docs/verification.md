@@ -274,6 +274,39 @@ browser:
 The eval-free Pixi integration and callback-order fix were required by these
 production checks; the strict CSP remains enabled.
 
+## Feedback-round verification — 2027-01-01 (local)
+
+Gameplay changes: A + click on a visible enemy now issues an explicit attack on that
+exact target with a red target marker and hover highlight; Easy AI fields a
+preventive light tower (up to three when threatened), cavalry and 8 military places;
+every AI difficulty builds a defensive wall line with a gate once its army is
+established; the Keep has 3,000 HP and elimination now requires every non-wall/gate
+building to be destroyed, with Keep-less players fighting on from Base Camps;
+Base Camps cost 300 gold, have an 8-tile radius and are placeable anywhere visible;
+Gold Carts deliver to the yard nearest to their vein and re-evaluate every trip.
+
+- `npm run typecheck` and `npm run lint` — clean.
+- `npm test` — **259 tests in 24 files passed**, including new suites
+  `basecamp.test.ts` (5), `conquest.test.ts` (4), `harvest-routing.test.ts` (5),
+  `ai-walls.test.ts` (4) and `ai-easy-defense.test.ts` (4), and the re-baselined
+  headless benchmark (minimum **819** ≥ the new 800 floor, identical determinism
+  hashes, director 0 rejected orders, sustained attacks in both designed zones).
+- `nix-shell -p nodejs_22 chromium firefox --run './scripts/test-browsers-nixos.sh'`
+  — **46/46 Playwright tests passed** in Chromium and Firefox, including the new
+  `attack-orders.spec.ts` scenario that proves A + click targets the clicked enemy
+  instead of the closest building.
+- `npm run build` — clean; `npx tsx scripts/headless-smoke.ts` — completed a real
+  headless match with active AI construction and production.
+- Headed Large benchmark (Chromium 159 on `:0`) — **59.9548 FPS** (strict 60 FPS
+  miss), **16.8 ms p95**, minimum **739** on-screen sprites (below the new 800
+  floor), stable backlog (max 0.8, slope 0.00) and sustained attacks in both zones.
+  Evidence: `docs/benchmark-headed-result-2027-01-01.json`.
+- The sustained-sprite floor was re-baselined from 1,000 to **800** with explicit
+  owner approval after isolation measurements showed AI wall lines (~160 sprites)
+  and the 300-gold camps (~28) move the scripted battle. Rationale, all measurements
+  and the headed miss are documented in `docs/benchmark-results.md`; the floor was
+  not lowered further to hide the browser low point.
+
 ## Remaining gaps / not claimed
 
 - No complete human-played 15–25 minute balance match has been performed. AI vs
@@ -282,10 +315,12 @@ production checks; the strict CSP remains enabled.
   ally team match has not been played manually from start to finish.
 - Automated siege, elephant, patrol, minimap, multi-company and animation checks
   are not a substitute for every manual balance/feel playtest.
-- The current headed benchmark missed strict 60 FPS at **59.91596 FPS** and the
-  sustained-sprite target at **min 945 / p5 998.9**; 226/240 samples reached
-  1,000. p95, backlog, real AI and both designed zones passed. Software WebGL is
-  not represented as hardware performance. Long attrition eventually lowers
+- The previous headed benchmark missed strict 60 FPS at **59.91596 FPS** and the
+  old sustained-sprite target at **min 945 / p5 998.9**; 226/240 samples reached
+  1,000. The 2027-01-01 headed run after the feedback round measured **59.9548 FPS**
+  and **min 739** sprites against the re-baselined 800 floor (headless CI minimum
+  819). p95, backlog, real AI and both designed zones passed in both runs. Software
+  WebGL is not represented as hardware performance. Long attrition eventually lowers
   sprite counts after the measured window; this is documented rather than hidden.
 - The local report-fix checks do not imply production verification; only the
   dedicated production entries above describe the releases they actually cover.

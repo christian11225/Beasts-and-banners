@@ -1,6 +1,6 @@
 import { AI_BALANCE } from '../game-data/balance';
 import { issueCommand } from './commands';
-import { autoPlaceAiBuilding, hasActiveRole, productionBlockReason } from './economy';
+import { autoPlaceAiBuilding, hasActiveRole, productionBlockReason, validatePlacement } from './economy';
 import { distance, distanceSquared, tileIndex } from './geometry';
 import { getArmyLimit, getFreeGoldCapacity } from './progression';
 import type { BuildingRole, RulesRegistry, UnitRole, UnitRules } from './rules';
@@ -13,6 +13,17 @@ function ownBuildings(state: GameState, playerId: number, role?: BuildingRole, r
     if (building.ownerId !== playerId || !building.active || building.constructionRemaining > 0) return false;
     return !role || registry?.getBuilding(building.typeId)?.role === role;
   });
+}
+
+/**
+ * Home anchor for AI decisions: the Keep, or a Base Camp when the Keep has
+ * fallen, or the start position as a last resort. Conquest no longer ends a
+ * player when the Keep falls, so the AI must keep functioning without one.
+ */
+function aiAnchorCenter(state: GameState, registry: RulesRegistry, player: PlayerState): Point {
+  const anchor = ownBuildings(state, player.id, 'keep', registry)[0]
+    ?? ownBuildings(state, player.id, 'outpost', registry)[0];
+  return anchor ? buildingCenter(anchor) : player.start;
 }
 
 function queuedRole(state: GameState, registry: RulesRegistry, player: PlayerState, role: BuildingRole): boolean {
@@ -43,11 +54,12 @@ function ensureBuilding(state: GameState, registry: RulesRegistry, player: Playe
   if (!allowMultiple && plannedRole(state, registry, player, role)) return false;
   const definition = registry.buildingsForFaction(player.faction).find((building) => building.role === role);
   if (!definition || player.gold < definition.cost + reserve) return false;
-  const building = ownBuildings(state, player.id, 'keep', registry)[0];
+  const anchor = ownBuildings(state, player.id, 'keep', registry)[0]
+    ?? ownBuildings(state, player.id, 'outpost', registry)[0];
   const result = issueCommand(state, registry, {
     type: 'enqueueBuilding', playerId: player.id, buildingTypeId: definition.id,
   });
-  return result.ok && Boolean(building);
+  return result.ok && Boolean(anchor);
 }
 
 function militaryUnits(state: GameState, registry: RulesRegistry, playerId: number): UnitEntity[] {
@@ -98,9 +110,7 @@ function nearestEntity(from: Point, entities: Entity[]): Entity | undefined {
 }
 
 function tryDefense(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): boolean {
-  const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-  if (!keep) return false;
-  const center = buildingCenter(keep);
+  const center = aiAnchorCenter(state, registry, player);
   const threats = visibleEnemies(state, view, player).filter((entity) => entity.kind === 'unit' && distance(entityPoint(entity), center) <= 11);
   if (threats.length === 0) return false;
   const defenders = militaryUnits(state, registry, player.id).filter((unit) => distance(unit, center) <= 13);
@@ -238,10 +248,11 @@ function advancedRoleNeeded(
   armySize: number,
   visibleWalls: boolean,
 ): boolean {
-  if (player.difficulty === 'easy') return false;
+  // Easy also fields cavalry from a heavy production building; only siege
+  // production stays reserved for Normal and Hard.
   if (role === 'heavy') return armySize >= 2;
   if (role === 'siegeWorkshop') {
-    return armySize >= 2 || (player.difficulty === 'hard' && visibleWalls);
+    return player.difficulty !== 'easy' && (armySize >= 2 || (player.difficulty === 'hard' && visibleWalls));
   }
   return false;
 }
@@ -250,14 +261,19 @@ function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: G
   if (!hasActiveRole(state, registry, player.id, 'barracks')) return;
   const reserve = reserveGold(state, registry, player);
 
-  // Easy spends its military budget on a local tower when threatened, not on
-  // an offensive tech tree or a large expeditionary army.
+  // Easy stays defensive but fields a real base defense: one preventive light
+  // tower, up to three when threatened, and cavalry from heavy production.
   if (player.difficulty === 'easy') {
-    const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-    const threatened = keep && visibleEnemies(state, view, player).some((entity) => (
-      entity.kind === 'unit' && distance(entityPoint(entity), buildingCenter(keep)) <= 12
+    const center = aiAnchorCenter(state, registry, player);
+    const threatened = visibleEnemies(state, view, player).some((entity) => (
+      entity.kind === 'unit' && distance(entityPoint(entity), center) <= 12
     ));
-    if (threatened) ensureBuilding(state, registry, player, 'lightTower', reserve);
+    const towers = activeRoleBuildings(state, registry, player.id, 'lightTower').length
+      + (queuedRole(state, registry, player, 'lightTower') ? 1 : 0);
+    if (towers < (threatened ? 3 : 1)) ensureBuilding(state, registry, player, 'lightTower', reserve, true);
+    if (advancedRoleNeeded(player, 'heavy', militaryUnits(state, registry, player.id).length, false)) {
+      ensureBuilding(state, registry, player, 'heavy', reserve);
+    }
     return;
   }
 
@@ -296,6 +312,76 @@ function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: G
   }
 }
 
+/**
+ * Builds a straight defensive wall line with a gate in the middle, facing the
+ * nearest explored enemy start. Own and allied units pass through the gate, so
+ * the line never traps the AI's own army or gold carts. Every tile is
+ * validated before any gold is spent; if no distance works the plan is
+ * retried later. Hard builds longer lines than Easy.
+ */
+function tryWalls(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
+  if (state.tick < player.ai.nextWallTick) return;
+  const segments = AI_BALANCE.wallSegments[player.difficulty];
+  const existing = activeRoleBuildings(state, registry, player.id, 'wall').length
+    + activeRoleBuildings(state, registry, player.id, 'gate').length;
+  if (existing >= segments) return;
+  // Walls are a mid-game defensive investment: only once a real defense force
+  // exists, never at the expense of the opening economy or the advanced tech.
+  const armySize = militaryUnits(state, registry, player.id).length;
+  if (!hasActiveRole(state, registry, player.id, 'barracks') || armySize < AI_BALANCE.armyThreshold[player.difficulty] + 2) {
+    player.ai.nextWallTick = state.tick + 300;
+    return;
+  }
+  const wall = registry.buildingsForFaction(player.faction).find((building) => building.role === 'wall');
+  const gate = registry.buildingsForFaction(player.faction).find((building) => building.role === 'gate');
+  if (!wall || !gate) return;
+  const totalCost = wall.cost * (segments - 1) + gate.cost;
+  if (player.gold < totalCost + reserveGold(state, registry, player)) {
+    player.ai.nextWallTick = state.tick + 200;
+    return;
+  }
+  const center = aiAnchorCenter(state, registry, player);
+  const toward = view.map.starts
+    .filter((start) => distance(start, player.start) > 1)
+    .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0]
+    ?? { x: view.map.width / 2, y: view.map.height / 2 };
+  const length = Math.max(0.001, distance(center, toward));
+  const direction = { x: (toward.x - center.x) / length, y: (toward.y - center.y) / length };
+  const perpendicular = { x: -direction.y, y: direction.x };
+  const gateIndex = Math.floor(segments / 2);
+
+  for (const distanceFromHome of [4, 5, 6, 7]) {
+    const points: Point[] = [];
+    for (let index = 0; index < segments; index += 1) {
+      const offset = index - (segments - 1) / 2;
+      points.push({
+        x: Math.round(center.x + direction.x * distanceFromHome + perpendicular.x * offset),
+        y: Math.round(center.y + direction.y * distanceFromHome + perpendicular.y * offset),
+      });
+    }
+    if (new Set(points.map((point) => `${point.x},${point.y}`)).size !== points.length) continue;
+    const valid = points.every((point, index) => (
+      !validatePlacement(state, registry, player.id, index === gateIndex ? gate : wall, point)
+    ));
+    if (!valid) continue;
+    const left = points.slice(0, gateIndex);
+    const right = points.slice(gateIndex + 1);
+    let built = false;
+    if (left.length > 0) built = issueCommand(state, registry, {
+      type: 'constructPassage', playerId: player.id, buildingTypeId: wall.id, points: left,
+    }).ok || built;
+    built = issueCommand(state, registry, {
+      type: 'constructPassage', playerId: player.id, buildingTypeId: gate.id, points: [points[gateIndex]],
+    }).ok || built;
+    if (right.length > 0) built = issueCommand(state, registry, {
+      type: 'constructPassage', playerId: player.id, buildingTypeId: wall.id, points: right,
+    }).ok || built;
+    player.ai.nextWallTick = state.tick + (built ? AI_BALANCE.wallCooldownTicks[player.difficulty] : 300);
+    return;
+  }
+  player.ai.nextWallTick = state.tick + 300;
+}
+
 function unitScore(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState, unit: UnitRules): number {
   let score = 1;
   if (unit.role === 'infantry') score += player.difficulty === 'easy' ? 3 : 1.5;
@@ -327,7 +413,7 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
   const producers = ownBuildings(state, player.id, undefined, registry).filter((building) => building.queue.length < registry.balance.maxProductionQueue);
   const armySize = militaryUnits(state, registry, player.id).length;
   const rotationArmySize = armySize + queuedMilitaryOrders.length;
-  const advancedRoles: BuildingRole[] = player.difficulty === 'easy' ? [] : ['heavy', 'siegeWorkshop'];
+  const advancedRoles: BuildingRole[] = player.difficulty === 'easy' ? ['heavy'] : ['heavy', 'siegeWorkshop'];
   let reserve = reserveGold(state, registry, player);
   const visibleWalls = visibleEnemies(state, view, player).some((building) => {
     if (building.kind !== 'building') return false;
@@ -348,7 +434,7 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
   // contain advanced units instead of filling every slot with basic infantry.
   const advancedReserve = advancedProduction ? (player.difficulty === 'hard' ? 3 : 2) : 0;
   const rotation: readonly UnitRole[][] = player.difficulty === 'easy'
-    ? [['infantry'], ['ranged']]
+    ? [['infantry'], ['ranged'], ['cavalry']]
     : [
       ['infantry'],
       ['ranged'],
@@ -358,7 +444,7 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
   const preferredRoles = rotation[rotationArmySize % rotation.length];
   const candidates = registry.unitsForFaction(player.faction)
     .filter((unit) => !unit.canHarvest && unit.role !== 'scout')
-    .filter((unit) => player.difficulty !== 'easy' || unit.role === 'infantry' || unit.role === 'ranged')
+    .filter((unit) => player.difficulty !== 'easy' || unit.role === 'infantry' || unit.role === 'ranged' || unit.role === 'cavalry')
     // Normal and Hard save for the current rotation slot instead of spending
     // every income batch on a cheaper basic company outside that slot.
     .filter((unit) => player.difficulty === 'easy' || preferredRoles.includes(unit.role))
@@ -396,10 +482,9 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
 
 function tryAlliedAssist(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): boolean {
   if (player.difficulty === 'easy') return false;
-  const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-  if (!keep) return false;
+  const homeCenter = aiAnchorCenter(state, registry, player);
   const enemies = visibleEnemies(state, view, player);
-  const ownKeepSafe = !enemies.some((entity) => entity.kind === 'unit' && distance(entityPoint(entity), buildingCenter(keep)) <= 10);
+  const ownKeepSafe = !enemies.some((entity) => entity.kind === 'unit' && distance(entityPoint(entity), homeCenter) <= 10);
   if (!ownKeepSafe) return false;
   const alliedKeeps = view.buildings.filter((building) => {
     const owner = view.players.find((candidate) => candidate.id === building.ownerId);
@@ -423,9 +508,7 @@ function tryAlliedAssist(state: GameState, registry: RulesRegistry, view: GameVi
 }
 
 function tryEasyRaid(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
-  const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-  if (!keep) return;
-  const center = buildingCenter(keep);
+  const center = aiAnchorCenter(state, registry, player);
   const army = militaryUnits(state, registry, player.id);
   if (army.length < AI_BALANCE.armyThreshold.easy) return;
   const targets = visibleEnemies(state, view, player).filter((entity) => (
@@ -471,9 +554,8 @@ function tryAttack(state: GameState, registry: RulesRegistry, view: GameView, pl
   if (player.difficulty === 'hard' && visibleWall && distance(entityPoint(visibleWall), center) <= 10) {
     const siege = army.filter((unit) => registry.getUnit(unit.typeId)?.weapon?.targets.some((targetType) => targetType === 'wall' || targetType === 'gate'));
     if (siege.length === 0) {
-      const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-      if (keep) issueCommand(state, registry, {
-        type: 'move', playerId: player.id, unitIds: army.map((unit) => unit.id), point: buildingCenter(keep),
+      issueCommand(state, registry, {
+        type: 'move', playerId: player.id, unitIds: army.map((unit) => unit.id), point: aiAnchorCenter(state, registry, player),
       });
       ensureBuilding(state, registry, player, 'siegeWorkshop', 0);
       player.ai.attackTick = state.tick + 300;
@@ -522,9 +604,7 @@ function placementPreference(state: GameState, registry: RulesRegistry, view: Ga
   if (!order) return undefined;
   const role = registry.getBuilding(order.buildingTypeId)?.role;
   if (role !== 'outpost') return undefined;
-  const keep = ownBuildings(state, player.id, 'keep', registry)[0];
-  if (!keep) return undefined;
-  const center = buildingCenter(keep);
+  const center = aiAnchorCenter(state, registry, player);
   const vein = view.map.goldVeins.filter((candidate) => candidate.amount > 0)
     .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0];
   if (!vein) return undefined;
@@ -547,7 +627,9 @@ function runAiPlayer(state: GameState, registry: RulesRegistry, player: PlayerSt
   tryEconomy(state, registry, player);
   tryAdvancedBuildings(state, registry, view, player);
   const defending = tryDefense(state, registry, view, player);
+  // Production gets gold priority; walls only spend the surplus above the reserve.
   tryProduction(state, registry, view, player);
+  tryWalls(state, registry, view, player);
   tryStorageRaid(state, registry, view, player);
   tryScout(state, registry, view, player);
   if (!defending && !tryAlliedAssist(state, registry, view, player)) tryAttack(state, registry, view, player);

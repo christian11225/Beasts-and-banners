@@ -88,6 +88,7 @@ export interface AiState {
   nextThinkTick: number;
   nextScoutTick: number;
   nextProductionTick: number;
+  nextWallTick: number;
   attackTick: number;
   targetPoint?: Point;
   scoutTarget?: Point;
@@ -131,6 +132,8 @@ export interface UnitOrder {
   waypointIndex?: number;
   origin?: Point;
   yardId?: number;
+  /** True when the player explicitly clicked a Gold Yard; automatic yards are re-evaluated each trip. */
+  yardExplicit?: boolean;
 }
 
 export type HarvestPhase = 'toVein' | 'loading' | 'toYard' | 'unloading';
@@ -210,6 +213,7 @@ export type GameEvent =
   | { type: 'buildingReady'; tick: number; playerId: number; buildingTypeId: string }
   | { type: 'buildingPlaced'; tick: number; playerId: number; buildingId: number; buildingTypeId: string }
   | { type: 'eliminated'; tick: number; playerId: number }
+  | { type: 'keepLost'; tick: number; playerId: number }
   | { type: 'matchEnd'; tick: number; winningTeam: number | 'draw' };
 
 export interface GameState {

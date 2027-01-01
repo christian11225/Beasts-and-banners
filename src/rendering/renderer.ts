@@ -108,6 +108,7 @@ export class GameRenderer {
   private readonly overlayLayer = new Container();
   private readonly effectLayer = new Container();
   private readonly routeGraphics = new Graphics();
+  private readonly targetGraphics = new Graphics();
   private readonly placementGraphics = new Graphics();
   private readonly effectGraphics = new Graphics();
   private readonly chunks = new Map<string, ChunkVisual>();
@@ -118,6 +119,7 @@ export class GameRenderer {
   private selected = new Set<number>();
   private placement?: PlacementPreview;
   private hover?: Point;
+  private hoverTargetId?: number;
   private lastFogTick = -1;
   private renderAlpha = 0;
   private mapId = '';
@@ -128,7 +130,7 @@ export class GameRenderer {
     this.registry = registry;
     this.entityLayer.sortableChildren = true;
     this.goldLayer.sortableChildren = true;
-    this.overlayLayer.addChild(this.routeGraphics, this.placementGraphics);
+    this.overlayLayer.addChild(this.routeGraphics, this.targetGraphics, this.placementGraphics);
     this.effectLayer.addChild(this.effectGraphics);
   }
 
@@ -157,6 +159,10 @@ export class GameRenderer {
 
   setHover(point?: Point): void {
     this.hover = point;
+  }
+
+  setHoverTarget(entityId?: number): void {
+    this.hoverTargetId = entityId;
   }
 
   handleEvents(events: GameEvent[]): void {
@@ -192,6 +198,7 @@ export class GameRenderer {
     this.renderAlpha = Math.max(0, Math.min(1, alpha));
     this.updateEntities(view, this.renderAlpha);
     this.updateRoutes(view);
+    this.updateTargets(view);
     this.updatePlacement(view);
     this.updateEffects();
     this.app.render();
@@ -638,6 +645,59 @@ export class GameRenderer {
       graphics.moveTo(center.x, center.y).lineTo(rally.x, rally.y).stroke({ color: 0x7fa36b, width: 1.5, alpha: 0.8 });
       graphics.circle(rally.x, rally.y, 6).fill({ color: 0x7fa36b, alpha: 0.65 });
     }
+  }
+
+  /**
+   * Target markers show what the selected companies will actually attack: the
+   * explicit target of their attack order (right-click, or A + click on an
+   * enemy). A softer ring highlights the hostile entity under the cursor in
+   * Attack Move mode before the order is issued.
+   */
+  private updateTargets(view: GameView): void {
+    const graphics = this.targetGraphics;
+    graphics.clear();
+    const marked = new Set<number>();
+    for (const unit of view.units) {
+      if (unit.ownerId !== view.playerId || !this.selected.has(unit.id)) continue;
+      const order = unit.orders[0];
+      if (order?.type !== 'attack' || order.targetId === undefined) continue;
+      marked.add(order.targetId);
+    }
+    for (const targetId of marked) {
+      const entity = this.findViewEntity(view, targetId);
+      if (entity) this.drawTargetMarker(graphics, entity, 0xe06c5f, 2.2, 0.95);
+    }
+    if (this.hoverTargetId !== undefined && !marked.has(this.hoverTargetId)) {
+      const entity = this.findViewEntity(view, this.hoverTargetId);
+      if (entity) this.drawTargetMarker(graphics, entity, 0xf2d48a, 1.6, 0.8);
+    }
+  }
+
+  private findViewEntity(view: GameView, entityId: number): Entity | undefined {
+    const entity = view.units.find((candidate) => candidate.id === entityId)
+      ?? view.buildings.find((candidate) => candidate.id === entityId);
+    // Last-seen ghosts are not live targets; the route line already points at
+    // their remembered position.
+    if (!entity || (entity.kind === 'building' && entity.lastSeen === true)) return undefined;
+    return entity;
+  }
+
+  private drawTargetMarker(graphics: Graphics, entity: Entity, color: number, width: number, alpha: number): void {
+    const visual = this.visuals.get(entity.id);
+    const center = visual?.container.visible ? visual.container.position : tileToWorld(entityCenter(entity));
+    const radius = entity.kind === 'building'
+      ? Math.max(entity.width, entity.height) * 9 + 10
+      : entity.maxMembers > 1 ? 20 : 14;
+    graphics.circle(center.x, center.y, radius).stroke({ color, width, alpha });
+    // Diagonal crosshair ticks make the marker read as a target, not as a
+    // selection ring.
+    const tick = radius * 0.45;
+    for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+      const length = Math.hypot(dx, dy);
+      graphics.moveTo(center.x + (dx / length) * (radius - tick), center.y + (dy / length) * (radius - tick));
+      graphics.lineTo(center.x + (dx / length) * (radius + tick * 0.6), center.y + (dy / length) * (radius + tick * 0.6));
+    }
+    graphics.stroke({ color, width, alpha });
   }
 
   private updatePlacement(view: GameView): void {

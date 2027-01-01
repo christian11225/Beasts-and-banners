@@ -428,6 +428,9 @@ describe('finite gold storage', () => {
     const player = state.players[0];
     player.gold = 1800;
     player.buildQueue = [];
+    // A Keep keeps the player alive when the vault is destroyed: elimination
+    // now requires every non-wall building to be gone.
+    createBuilding(state, registry, 0, 'keep', { x: 8, y: 8 });
     const vault = storage(simulation, 0, { x: 1, y: 1 });
     vault.storedGold = 300;
     for (let index = 0; index < 4; index += 1) {
@@ -478,6 +481,7 @@ describe('finite gold storage', () => {
       started: false,
       status: 'fabricating',
     }];
+    createBuilding(state, registry, 0, 'keep', { x: 8, y: 8 });
     const emptyVault = storage(simulation, 0, { x: 1, y: 1 });
     expect(emptyVault.storedGold).toBe(0);
     damageEntity(state, registry, 1, emptyVault, 10_000);
@@ -584,7 +588,7 @@ describe('finite gold storage', () => {
     expect(player.gold).toBeLessThanOrEqual(getTotalGoldCapacity(state, registry, 0));
   });
 
-  it('clears stored gold and pending refunds when elimination deactivates a player', () => {
+  it('keeps a player alive and their gold intact when only the Keep falls', () => {
     const simulation = createTestSimulation();
     const { state, registry } = simulation;
     state.units = [];
@@ -597,11 +601,35 @@ describe('finite gold storage', () => {
     const keep = createBuilding(state, registry, 0, 'keep', { x: 8, y: 8 });
 
     damageEntity(state, registry, 1, keep, 10_000);
+    expect(player.eliminated).toBe(false);
+    expect(player.gold).toBe(2000);
+    expect(player.pendingRefund).toBe(400);
+    expect(vault.active).toBe(true);
+    expect(vault.storedGold).toBe(500);
+    expect(state.events.some((event) => event.type === 'keepLost' && event.playerId === 0)).toBe(true);
+  });
+
+  it('clears stored gold and pending refunds when the last non-wall building falls', () => {
+    const simulation = createTestSimulation();
+    const { state, registry } = simulation;
+    state.units = [];
+    state.buildings = [];
+    const player = state.players[0];
+    player.gold = 2000;
+    player.pendingRefund = 400;
+    const vault = storage(simulation, 0, { x: 1, y: 1 });
+    vault.storedGold = 500;
+    const keep = createBuilding(state, registry, 0, 'keep', { x: 8, y: 8 });
+
+    damageEntity(state, registry, 1, keep, 10_000);
+    expect(player.eliminated).toBe(false);
+    damageEntity(state, registry, 1, vault, 10_000);
     expect(player.eliminated).toBe(true);
     expect(player.gold).toBe(0);
     expect(player.pendingRefund).toBe(0);
     expect(vault.storedGold).toBe(0);
-    expect(vault.active).toBe(false);
+    expect(state.buildings.includes(vault)).toBe(false);
     expect(getStoredGold(state, registry, 0)).toBe(0);
+    expect(state.buildings.some((building) => building.ownerId === 0)).toBe(false);
   });
 });

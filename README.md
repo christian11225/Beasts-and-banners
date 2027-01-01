@@ -7,7 +7,7 @@ company with one order, hold the line, raid the gold road, and break the enemy K
 - **Genre:** real-time strategy, local singleplayer skirmish vs AI
 - **Factions:** The Ironbound Crown (humans), The Ashvein Clans (orcs), The Thornveil Enclave (elves)
 - **Maps:** Ember Crossing (96×96, 2 slots), Hollowwood Basin (128×128, 4), The Broken March (160×160, 8)
-- **Victory:** Conquest — destroy every enemy Keep (main building)
+- **Victory:** Conquest — destroy every enemy building except walls and gates. A fallen Keep no longer eliminates its owner: they fight on from their remaining buildings and Base Camps.
 - **Platform:** desktop browser with WebGL, keyboard + mouse
 
 ## Quick start
@@ -27,7 +27,7 @@ First match tips (also in the in-game **How to Play** screen):
 1. Select your starting company and scout.
 2. Build a **Gold Yard** near your Keep — its included Gold Cart harvests automatically. Protect its route.
 3. Build a **Barracks**; one training order produces ten visible soldiers.
-4. Scout a second vein and expand with a **Base Camp**. Build **Houses** for more army places and **Treasuries** when finite gold storage fills.
+4. Scout a second vein and expand with a **Base Camp** (300 gold, placeable anywhere in visible territory, own 8-tile build radius). Build **Houses** for more army places and **Treasuries** when finite gold storage fills.
 
 ## Requirements
 
@@ -108,13 +108,19 @@ active slots are **AI**), faction, team (1–8), start position (Auto or specifi
 for AI slots, a difficulty:
 
 - **Easy** — mainly defensive: thinks every 4.5 s, produces every 18 s, caps its
-  military at 6 places and sends at most one company on an occasional raid against
-  a visible enemy near its Keep. It does not chase hidden units or attack unknown starts.
+  military at 8 places and sends at most one company on an occasional raid against
+  a visible enemy near its Keep. It builds a preventive light tower (up to 3 when
+  threatened) and heavy production for cavalry. It does not chase hidden units or
+  attack unknown starts.
 - **Normal** — thinks every 1.75 s, produces every 10 s, caps its military at 14
   places and attacks with up to 6 companies at ≥ 3.
 - **Hard** — thinks every 1.25 s, produces every 9 s, caps its military at 16
   places and attacks with up to 7 companies at ≥ 3; it builds counters and withdraws
   from fortified gates to prepare siege.
+
+Every difficulty also builds a straight defensive wall line with a gate in front of
+its home once a real defense force exists (5 segments on Easy, 7 on Normal, 9 on
+Hard). Walls never delay the opening economy or advanced production.
 
 Every difficulty uses the same fog-of-war view as the human player. AI target
 selection is limited to currently visible enemies, remembered buildings and
@@ -197,11 +203,13 @@ dependencies** (PixiJS is the only client runtime dependency).
   uses eight active slots, real AI, two western-pass battle zones and actual
   per-member sprites. Its 28 extra normal spear companies and four Houses per
   player are explicit setup grants, with an initial reserve stance; this is a
-  render load fixture, not a natural-economy or balance claim. The current headed
-  run measured **945 minimum sprites**, **998.9 p5**, **16.8 ms p95**, stable
-  backlog and active AI in both zones. Strict sustained sprites and average FPS
-  **missed at 59.91596**; 226/240 samples did reach 1,000. Headless and extended
-  attrition are recorded without rounding either miss into a pass.
+  render load fixture, not a natural-economy or balance claim. After the 2027-01-01
+  gameplay feedback round the sustained-sprite floor was re-baselined from 1,000 to
+  **800** with owner approval (AI wall lines and 300-gold Base Camps move the
+  scripted battle; see `docs/benchmark-results.md`). The latest headed run measured
+  **59.9548 FPS** (strict 60 miss), **16.8 ms p95**, **739 minimum sprites** against
+  that floor, stable backlog and active AI in both zones; the deterministic headless
+  CI minimum is **819**. All misses are recorded without rounding them into passes.
 
 ## Assets and license
 
