@@ -22,6 +22,8 @@ import {
   BENCHMARK_HOUSES_PER_PLAYER,
   BENCHMARK_MAP_ID,
   BENCHMARK_SEED,
+  BENCHMARK_MEASUREMENT_END_TICK,
+  BENCHMARK_WARMUP_TICKS,
   BENCHMARK_ZONES,
   BenchmarkDirector,
   createBenchmarkConfig,
@@ -29,11 +31,12 @@ import {
   EXTRA_COMPANIES_PER_PLAYER,
   formationPoint,
   MIN_VISIBLE_SOLDIER_SPRITES,
+  MIN_ZONE_ATTACKS_PER_MEASUREMENT,
   populateBenchmarkScenario,
 } from '../../src/benchmark/scenario';
 import { getArmyLimit } from '../../src/simulation/progression';
 import { Simulation } from '../../src/simulation/simulation';
-import { validateSkirmishConfig } from '../../src/simulation/state';
+import { isTerrainPassable, validateSkirmishConfig } from '../../src/simulation/state';
 
 function createBenchmarkSimulation(): Simulation {
   const registry = createGameRegistry();
@@ -64,12 +67,12 @@ describe('benchmark scenario config', () => {
     expect(validateSkirmishConfig(config, map)).toBeUndefined();
   });
 
-  it('defines two central battle zones whose cells are distinct battle locations', () => {
+  it('defines two western-pass battle zones whose cells are distinct battle locations', () => {
     expect(BENCHMARK_ZONES).toHaveLength(2);
     const [zoneA, zoneB] = BENCHMARK_ZONES;
     expect(battleCellOf(zoneA.center)).not.toBe(battleCellOf(zoneB.center));
     for (const zone of BENCHMARK_ZONES) {
-      const allPlayers = [...zone.westPlayers, ...zone.eastPlayers];
+      const allPlayers = [...zone.northPlayers, ...zone.southPlayers];
       expect(new Set(allPlayers).size).toBe(4);
       for (const playerId of allPlayers) {
         expect(playerId).toBeGreaterThanOrEqual(0);
@@ -102,6 +105,8 @@ describe('benchmark pre-population (deliberate, documented)', () => {
       expect(houses.every((building) => building.active && building.constructionRemaining === 0)).toBe(true);
       const companies = simulation.state.units.filter((unit) => unit.ownerId === player.id && unit.maxMembers > 1);
       expect(companies).toHaveLength(EXTRA_COMPANIES_PER_PLAYER + 1);
+      const lineCompanyId = { humans: 'royal-pikemen', orcs: 'hook-spears', elves: 'thorn-wardens' }[player.faction];
+      expect(companies.filter((company) => company.typeId === lineCompanyId)).toHaveLength(EXTRA_COMPANIES_PER_PLAYER);
       expect(companies.every((company) => company.orders[0]?.type === 'hold')).toBe(true);
       for (const company of companies) {
         expect(company.members).toBe(10);
@@ -111,11 +116,11 @@ describe('benchmark pre-population (deliberate, documented)', () => {
     expect(report.perPlayer).toHaveLength(8);
   });
 
-  it('places pre-placed companies inside the two central zones, not at the bases', () => {
+  it('places pre-placed companies inside the two western-pass zones, not at the bases', () => {
     const simulation = createBenchmarkSimulation();
     populateBenchmarkScenario(simulation.state, simulation.registry);
     for (const zone of BENCHMARK_ZONES) {
-      for (const playerId of [...zone.westPlayers, ...zone.eastPlayers]) {
+      for (const playerId of [...zone.northPlayers, ...zone.southPlayers]) {
         const companies = simulation.state.units.filter(
           (unit) => unit.ownerId === playerId && unit.maxMembers > 1 && Math.abs(unit.x - zone.center.x) <= 16 && Math.abs(unit.y - zone.center.y) <= 6,
         );
@@ -131,21 +136,35 @@ describe('benchmark pre-population (deliberate, documented)', () => {
     }
   });
 
-  it('formation points are deterministic and inside the map', () => {
+  it('formation points are deterministic, unique and passable', () => {
+    const simulation = createBenchmarkSimulation();
     const zone = BENCHMARK_ZONES[0];
-    const first = formationPoint(zone, 'west', 0, 0);
-    expect(formationPoint(zone, 'west', 0, 0)).toEqual(first);
-    expect(formationPoint(zone, 'east', 0, 0).x).toBeGreaterThan(zone.center.x);
-    expect(formationPoint(zone, 'west', 0, 0).x).toBeLessThan(zone.center.x);
-    for (let playerIndex = 0; playerIndex < 2; playerIndex += 1) {
-      for (let companyIndex = 0; companyIndex < EXTRA_COMPANIES_PER_PLAYER; companyIndex += 1) {
-        const point = formationPoint(zone, 'west', playerIndex, companyIndex);
-        expect(point.x).toBeGreaterThanOrEqual(0);
-        expect(point.x).toBeLessThan(160);
-        expect(point.y).toBeGreaterThanOrEqual(0);
-        expect(point.y).toBeLessThan(160);
+    const first = formationPoint(zone, 'north', 0, 0);
+    expect(formationPoint(zone, 'north', 0, 0)).toEqual(first);
+    expect(formationPoint(zone, 'south', 0, 0).y).toBeGreaterThan(zone.center.y);
+    expect(first.y).toBeLessThan(zone.center.y);
+    const occupied = new Set<string>();
+    for (const candidateZone of BENCHMARK_ZONES) {
+      for (const side of ['north', 'south'] as const) {
+        for (let playerIndex = 0; playerIndex < 2; playerIndex += 1) {
+          for (let companyIndex = 0; companyIndex < EXTRA_COMPANIES_PER_PLAYER; companyIndex += 1) {
+            const point = formationPoint(candidateZone, side, playerIndex, companyIndex);
+            const x = Math.round(point.x);
+            const y = Math.round(point.y);
+            expect(point.x).toBeGreaterThanOrEqual(0);
+            expect(point.x).toBeLessThan(160);
+            expect(point.y).toBeGreaterThanOrEqual(0);
+            expect(point.y).toBeLessThan(160);
+            expect(isTerrainPassable(simulation.state.map, x, y), `terrain at ${x},${y}`).toBe(true);
+            expect(simulation.state.map.goldVeins.some((vein) => vein.amount > 0 && Math.round(vein.x) === x && Math.round(vein.y) === y)).toBe(false);
+            const key = `${x},${y}`;
+            expect(occupied.has(key), `duplicate formation tile ${key}`).toBe(false);
+            occupied.add(key);
+          }
+        }
       }
     }
+    expect(occupied.size).toBe(BENCHMARK_ZONES.length * 4 * EXTRA_COMPANIES_PER_PLAYER);
   });
 });
 
@@ -166,12 +185,14 @@ describe('benchmark determinism', () => {
 });
 
 describe('benchmark director', () => {
-  it('issues valid public-API commands and keeps the human alive early on', { timeout: 60_000 }, () => {
+  it('issues valid public-API commands, retreats wounded and keeps the human alive early on', { timeout: 60_000 }, () => {
     const simulation = createBenchmarkSimulation();
     const registry = simulation.registry;
     populateBenchmarkScenario(simulation.state, registry);
     const director = new BenchmarkDirector(0);
-    for (let tick = 0; tick < 600 && simulation.state.status === 'playing'; tick += 1) {
+    for (let tick = 0; tick < BENCHMARK_WARMUP_TICKS
+      && simulation.state.status === 'playing'
+      && director.stats.largestRetreatGroup === 0; tick += 1) {
       director.update(simulation, registry);
       simulation.tick();
     }
@@ -247,23 +268,44 @@ describe('benchmark metrics', () => {
 describe('headless benchmark scenario (long run)', () => {
   it(
     'keeps the match alive, the AI active, battles in multiple locations and >= 1000 on-screen member sprites',
-    { timeout: 180_000 },
+    { timeout: 240_000 },
     () => {
-      const result = runHeadlessBenchmark({ maxTicks: 3600, sampleEvery: 300, bestCameraStep: 8 });
+      const result = runHeadlessBenchmark({ maxTicks: BENCHMARK_MEASUREMENT_END_TICK, sampleEvery: 300, bestCameraStep: 8 });
       expect(result.populate.companiesSpawned).toBe(8 * EXTRA_COMPANIES_PER_PLAYER);
       expect(result.status).toBe('playing');
-      expect(result.samples.some((sample) => sample.tick >= 3000 && sample.onScreenSoldiers >= MIN_VISIBLE_SOLDIER_SPRITES)).toBe(true);
+      // Every designed zone must have sustained real fighting during the exact
+      // measurement window, not one incidental coarse-region event.
+      expect(result.zoneAttacksTotal).toBeDefined();
+      const measurementSamples = result.samples.filter(
+        (sample) => sample.tick >= BENCHMARK_WARMUP_TICKS && sample.tick <= BENCHMARK_MEASUREMENT_END_TICK,
+      );
+      const expectedTicks = Array.from(
+        { length: (BENCHMARK_MEASUREMENT_END_TICK - BENCHMARK_WARMUP_TICKS) / 300 + 1 },
+        (_, index) => BENCHMARK_WARMUP_TICKS + index * 300,
+      );
+      expect(measurementSamples.map((sample) => sample.tick)).toEqual(expectedTicks);
+      for (const zone of BENCHMARK_ZONES) {
+        const attacks = result.samples
+          .filter((sample) => sample.tick > BENCHMARK_WARMUP_TICKS && sample.tick <= BENCHMARK_MEASUREMENT_END_TICK)
+          .reduce((sum, sample) => sum + (sample.zoneAttacksWindow[zone.id] ?? 0), 0);
+        expect(attacks, `${zone.id} attacks during measurement`).toBeGreaterThanOrEqual(MIN_ZONE_ATTACKS_PER_MEASUREMENT);
+      }
+      // The complete measurement window must sustain the real sprite load;
+      // one early peak or a favorable percentile is not enough.
+      for (const sample of measurementSamples) {
+        expect(sample.onScreenSoldiers, `visible member sprites at tick ${sample.tick}`).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);
+      }
       expect(result.maxOnScreenSoldiers).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);
+      expect(result.minOnScreenSoldiersInMeasurementWindow).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);
       // Real active AI: every AI slot fought and built during the run.
       expect(result.aiAttackEvents).toBeGreaterThan(0);
       for (const activity of result.aiActivity) {
         expect(activity.buildingsConstructed).toBeGreaterThanOrEqual(1);
       }
       expect(result.aiActivity.some((activity) => activity.companiesTrained > 0)).toBe(true);
-      // Battles in multiple locations: at least two distinct 16x16 cells with real fighting.
+      // Keep the independent fine-grained multi-location check as well.
       const activeCells = Object.entries(result.battleCellsTotal).filter(([, count]) => count >= 10);
       expect(activeCells.length).toBeGreaterThanOrEqual(2);
-      expect(Object.keys(result.regionAttacksTotal).length).toBeGreaterThanOrEqual(2);
       // The director played the human slot through the public command API.
       expect(result.directorStats?.ordersIssued).toBeGreaterThan(0);
       expect(result.directorStats?.rejectedOrders).toBe(0);

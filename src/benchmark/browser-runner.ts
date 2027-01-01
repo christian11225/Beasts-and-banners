@@ -27,7 +27,7 @@ export interface BrowserRunOptions {
   /** Run with a visible window on $DISPLAY (real GPU) instead of headless. */
   headed?: boolean;
   measureSeconds?: number;
-  warmup?: { minTicks?: number; maxTicks?: number; targetOnScreenSoldiers?: number };
+  warmup?: { minTicks?: number };
   inputIntervalMs?: number;
   onLog?: (message: string) => void;
 }

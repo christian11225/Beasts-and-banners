@@ -1,0 +1,87 @@
+{
+  "measuredAt": "2027-01-01T17:29:13.392Z",
+  "runs": [
+    {
+      "menuReadyMs": 44.20000000298023,
+      "domContentLoadedMs": 44.30000001192093,
+      "loadEventMs": 45,
+      "scriptTransferBytes": 20887,
+      "scriptDecodedBytes": 72077,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-MFrNp8uR.js",
+          "transferSize": 20887,
+          "decodedBodySize": 72077,
+          "duration": 13.899999991059303
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 36.30000001192093,
+      "domContentLoadedMs": 36.5,
+      "loadEventMs": 37.30000001192093,
+      "scriptTransferBytes": 20887,
+      "scriptDecodedBytes": 72077,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-MFrNp8uR.js",
+          "transferSize": 20887,
+          "decodedBodySize": 72077,
+          "duration": 10.5
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 42.69999998807907,
+      "domContentLoadedMs": 42.79999999701977,
+      "loadEventMs": 43.29999999701977,
+      "scriptTransferBytes": 20887,
+      "scriptDecodedBytes": 72077,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-MFrNp8uR.js",
+          "transferSize": 20887,
+          "decodedBodySize": 72077,
+          "duration": 11
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 33.70000000298023,
+      "domContentLoadedMs": 33.900000005960464,
+      "loadEventMs": 34.5,
+      "scriptTransferBytes": 20887,
+      "scriptDecodedBytes": 72077,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-MFrNp8uR.js",
+          "transferSize": 20887,
+          "decodedBodySize": 72077,
+          "duration": 8.799999997019768
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 33.29999999701977,
+      "domContentLoadedMs": 33.400000005960464,
+      "loadEventMs": 34,
+      "scriptTransferBytes": 20887,
+      "scriptDecodedBytes": 72077,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-MFrNp8uR.js",
+          "transferSize": 20887,
+          "decodedBodySize": 72077,
+          "duration": 10
+        }
+      ]
+    }
+  ],
+  "median": {
+    "menuReadyMs": 36.30000001192093,
+    "domContentLoadedMs": 36.5,
+    "loadEventMs": 37.30000001192093,
+    "scriptTransferBytes": 20887,
+    "scriptDecodedBytes": 72077
+  }
+}

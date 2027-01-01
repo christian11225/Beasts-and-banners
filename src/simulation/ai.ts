@@ -19,9 +19,28 @@ function queuedRole(state: GameState, registry: RulesRegistry, player: PlayerSta
   return player.buildQueue.some((order) => registry.getBuilding(order.buildingTypeId)?.role === role);
 }
 
+/** Active role buildings, including ones still under construction. */
+function activeRoleBuildings(state: GameState, registry: RulesRegistry, playerId: number, role: BuildingRole): BuildingEntity[] {
+  return state.buildings.filter((building) => (
+    building.ownerId === playerId
+    && building.active
+    && registry.getBuilding(building.typeId)?.role === role
+  ));
+}
+
+/**
+ * Inclusive "already have or planned" guard for planning decisions only: a
+ * role counts when it is queued OR when an active role building exists,
+ * including one still under construction. ownBuildings intentionally stays
+ * completed-only because finished producers are required elsewhere.
+ */
+function plannedRole(state: GameState, registry: RulesRegistry, player: PlayerState, role: BuildingRole): boolean {
+  return queuedRole(state, registry, player, role) || activeRoleBuildings(state, registry, player.id, role).length > 0;
+}
+
 function ensureBuilding(state: GameState, registry: RulesRegistry, player: PlayerState, role: BuildingRole, reserve = 0, allowMultiple = false): boolean {
   if (queuedRole(state, registry, player, role)) return false;
-  if (!allowMultiple && ownBuildings(state, player.id, role, registry).length > 0) return false;
+  if (!allowMultiple && plannedRole(state, registry, player, role)) return false;
   const definition = registry.buildingsForFaction(player.faction).find((building) => building.role === role);
   if (!definition || player.gold < definition.cost + reserve) return false;
   const building = ownBuildings(state, player.id, 'keep', registry)[0];
@@ -175,11 +194,11 @@ function tryScout(state: GameState, registry: RulesRegistry, view: GameView, pla
 
 function reserveGold(state: GameState, registry: RulesRegistry, player: PlayerState): number {
   let reserve = 0;
-  if (ownBuildings(state, player.id, 'goldYard', registry).length === 0 && !queuedRole(state, registry, player, 'goldYard')) {
+  if (!plannedRole(state, registry, player, 'goldYard')) {
     const yard = registry.buildingsForFaction(player.faction).find((building) => building.role === 'goldYard');
     reserve += yard?.cost ?? 250;
   }
-  if (ownBuildings(state, player.id, 'barracks', registry).length === 0 && !queuedRole(state, registry, player, 'barracks')) {
+  if (!plannedRole(state, registry, player, 'barracks')) {
     const barracks = registry.buildingsForFaction(player.faction).find((building) => building.role === 'barracks');
     reserve += barracks?.cost ?? 180;
   }
@@ -196,7 +215,7 @@ function reserveGold(state: GameState, registry: RulesRegistry, player: PlayerSt
 
 function tryEconomy(state: GameState, registry: RulesRegistry, player: PlayerState): boolean {
   const yards = ownBuildings(state, player.id, 'goldYard', registry);
-  if (yards.length === 0 && !queuedRole(state, registry, player, 'goldYard')) return ensureBuilding(state, registry, player, 'goldYard');
+  if (yards.length === 0 && !plannedRole(state, registry, player, 'goldYard')) return ensureBuilding(state, registry, player, 'goldYard');
   const carts = state.units.filter((unit) => unit.ownerId === player.id && registry.getUnit(unit.typeId)?.canHarvest);
   if (yards.length > 0 && carts.length === 0) {
     const cart = registry.unitsForFaction(player.faction).find((unit) => unit.canHarvest);
@@ -204,7 +223,7 @@ function tryEconomy(state: GameState, registry: RulesRegistry, player: PlayerSta
       return issueCommand(state, registry, { type: 'trainUnit', playerId: player.id, buildingId: yards[0].id, unitTypeId: cart.id }).ok;
     }
   }
-  if (ownBuildings(state, player.id, 'barracks', registry).length === 0 && !queuedRole(state, registry, player, 'barracks')) {
+  if (!plannedRole(state, registry, player, 'barracks')) {
     return ensureBuilding(state, registry, player, 'barracks');
   }
   if (getFreeGoldCapacity(state, registry, player.id) <= 300) {
@@ -267,8 +286,12 @@ function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: G
   if (advancedRoleNeeded(player, 'heavy', armySize, visibleWalls)) {
     ensureBuilding(state, registry, player, 'heavy', reserve);
   }
-  const outposts = ownBuildings(state, player.id, 'outpost', registry).length;
-  if (!advancedCommitment && outposts < 3 && !queuedRole(state, registry, player, 'outpost') && player.gold >= 450 + reserve) {
+  // Inclusive planned count (same rule as plannedRole): completed, under-
+  // construction and queued outposts all count toward the expansion limit, so
+  // a hand-built site is never ordered twice while expansion up to 3 remains.
+  const outposts = activeRoleBuildings(state, registry, player.id, 'outpost').length
+    + (queuedRole(state, registry, player, 'outpost') ? 1 : 0);
+  if (!advancedCommitment && outposts < 3 && player.gold >= 450 + reserve) {
     ensureBuilding(state, registry, player, 'outpost', reserve, true);
   }
 }

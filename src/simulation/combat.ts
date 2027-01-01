@@ -28,10 +28,54 @@ interface TargetGrid {
   cells: Map<string, Entity[]>;
 }
 
-const acquisitionBudgets = new WeakMap<GameState, number>();
+interface CombatRotation {
+  unitCursor: number;
+  buildingCursor: number;
+  /** Remaining searches for the current tick. */
+  unitBudget: number;
+  buildingBudget: number;
+  /** Allocated searches for the current tick, preserved for the next cursor advance. */
+  unitBudgetLimit: number;
+  buildingBudgetLimit: number;
+  /** Recorded by updateCombat: the tick's searches exhausted the budget. */
+  unitBudgetExhausted: boolean;
+  buildingBudgetExhausted: boolean;
+}
+
+const combatRotations = new WeakMap<GameState, CombatRotation>();
+
+/**
+ * Buildings and towers get an independent rotated budget of at most four
+ * searches per tick. Failed searches consume budget just like unit searches,
+ * but cannot starve units (or vice versa).
+ */
+const BUILDING_ACQUISITION_CAP = 4;
 
 export function resetCombatBudget(state: GameState, acquisitionsPerTick = 32): void {
-  acquisitionBudgets.set(state, acquisitionsPerTick);
+  const previous = combatRotations.get(state);
+  const unitCount = state.units.length;
+  const buildingCount = state.buildings.length;
+  const buildingBudget = Math.min(BUILDING_ACQUISITION_CAP, acquisitionsPerTick);
+  // A cursor advances only after the preceding tick consumed its entire
+  // budget, using that tick's budget (which may differ from the new one). If
+  // every search was served, the cursor stays put; its possibly nonzero start
+  // still determines processing order, but no entity is denied a search. Once
+  // demand exceeds the budget, rotation gives every entity a turn within
+  // ceil(N / budget) ticks. Advancement is deterministic for reproducible play.
+  combatRotations.set(state, {
+    unitCursor: previous && unitCount > 0
+      ? (previous.unitCursor + (previous.unitBudgetExhausted ? previous.unitBudgetLimit : 0)) % unitCount
+      : 0,
+    buildingCursor: previous && buildingCount > 0
+      ? (previous.buildingCursor + (previous.buildingBudgetExhausted ? previous.buildingBudgetLimit : 0)) % buildingCount
+      : 0,
+    unitBudget: acquisitionsPerTick,
+    buildingBudget,
+    unitBudgetLimit: acquisitionsPerTick,
+    buildingBudgetLimit: buildingBudget,
+    unitBudgetExhausted: false,
+    buildingBudgetExhausted: false,
+  });
 }
 
 function armorOf(state: GameState, registry: RulesRegistry, entity: Entity): ArmorClass {
@@ -185,9 +229,12 @@ function acquireUnitTarget(state: GameState, registry: RulesRegistry, grid: Targ
     unit.setupProgress = 0;
   }
 
-  const budget = acquisitionBudgets.get(state) ?? 0;
-  if (budget <= 0) return;
-  acquisitionBudgets.set(state, budget - 1);
+  // Searches stay bounded per tick and failures still charge the budget; the
+  // rotated processing order in updateCombat decides who searches first, so a
+  // run of failing searches can no longer starve units later in the array.
+  const rotation = combatRotations.get(state);
+  if (!rotation || rotation.unitBudget <= 0) return;
+  rotation.unitBudget -= 1;
   const radius = order?.type === 'hold' ? weapon.range : Math.max(weapon.range, registry.getUnit(unit.typeId)?.sight ?? weapon.range);
   const target = nearestTarget(
     state, registry, grid, unit, weapon, radius,
@@ -206,9 +253,10 @@ function acquireBuildingTarget(state: GameState, registry: RulesRegistry, grid: 
     && weaponCanTarget(state, registry, weapon, current)
     && distanceToEntity(buildingCenter(building), current) <= weapon.range) return;
   building.targetId = undefined;
-  const budget = acquisitionBudgets.get(state) ?? 0;
-  if (budget <= 0) return;
-  acquisitionBudgets.set(state, budget - 1);
+  // Independent capped rotated budget: units can never starve towers.
+  const rotation = combatRotations.get(state);
+  if (!rotation || rotation.buildingBudget <= 0) return;
+  rotation.buildingBudget -= 1;
   building.targetId = nearestTarget(state, registry, grid, building, weapon, weapon.range)?.id;
 }
 
@@ -278,10 +326,21 @@ function queueAttack(state: GameState, registry: RulesRegistry, source: Entity, 
 }
 
 export function updateCombat(state: GameState, registry: RulesRegistry): void {
+  // Simulation.tick normally calls resetCombatBudget first. Direct users of
+  // this module still get a usable first tick instead of silently acquiring no
+  // targets; subsequent ticks should reset the budgets just like Simulation.
+  if (!combatRotations.has(state)) resetCombatBudget(state);
   const pending: PendingDamage[] = [];
   const grid = buildTargetGrid(state);
-  for (const unit of [...state.units]) {
-    if (!state.units.includes(unit)) continue;
+  const rotation = combatRotations.get(state)!;
+  // Rotated processing order: the scan starts at the deterministic cursor
+  // instead of always at array index 0, so budget is not monopolized by the
+  // same early units every tick. When fewer units need searches than the
+  // budget allows, every searching unit is served from any starting cursor.
+  const units = [...state.units];
+  const unitCursor = rotation && units.length > 0 ? rotation.unitCursor % units.length : 0;
+  for (let offset = 0; offset < units.length; offset += 1) {
+    const unit = units[(unitCursor + offset) % units.length];
     unit.cooldown = Math.max(0, unit.cooldown - 1);
     unit.attackFlash = Math.max(0, unit.attackFlash - 1);
     const owner = state.players[unit.ownerId];
@@ -291,8 +350,11 @@ export function updateCombat(state: GameState, registry: RulesRegistry): void {
     acquireUnitTarget(state, registry, grid, unit, weapon);
     queueAttack(state, registry, unit, weapon, pending);
   }
-  for (const building of [...state.buildings]) {
-    if (!state.buildings.includes(building)) continue;
+  if (rotation) rotation.unitBudgetExhausted = rotation.unitBudget <= 0;
+  const buildings = [...state.buildings];
+  const buildingCursor = rotation && buildings.length > 0 ? rotation.buildingCursor % buildings.length : 0;
+  for (let offset = 0; offset < buildings.length; offset += 1) {
+    const building = buildings[(buildingCursor + offset) % buildings.length];
     building.cooldown = Math.max(0, building.cooldown - 1);
     building.attackFlash = Math.max(0, building.attackFlash - 1);
     if (!building.active || building.constructionRemaining > 0 || state.players[building.ownerId].eliminated) continue;
@@ -301,6 +363,7 @@ export function updateCombat(state: GameState, registry: RulesRegistry): void {
     acquireBuildingTarget(state, registry, grid, building, weapon);
     queueAttack(state, registry, building, weapon, pending);
   }
+  if (rotation) rotation.buildingBudgetExhausted = rotation.buildingBudget <= 0;
 
   pending.sort((a, b) => a.sourceId - b.sourceId || a.targetId - b.targetId);
   for (const damage of pending) {

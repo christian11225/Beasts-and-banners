@@ -1,33 +1,12 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { validPlacementPoint } from './placement';
 
 async function openQuickMatch(page: Page): Promise<void> {
   await page.goto('/');
   await page.click('#quick-button');
   await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(250);
-}
-
-async function validPlacementPoint(page: Page): Promise<{ x: number; y: number }> {
-  const viewport = await page.locator('#game-viewport').boundingBox();
-  if (!viewport) throw new Error('Missing game viewport bounds');
-  const offsets = [
-    [120, 0], [-120, 0], [0, 120], [0, -120], [160, 80], [-160, -80],
-    [200, 0], [-200, 0], [0, 200], [0, -200], [220, 120], [-220, -120],
-    [260, 0], [-260, 0], [0, 260], [0, -260],
-  ];
-  let lastHint = '';
-  for (const [offsetX, offsetY] of offsets) {
-    const point = {
-      x: viewport.x + viewport.width / 2 + offsetX,
-      y: viewport.y + viewport.height / 2 + offsetY,
-    };
-    await page.mouse.move(point.x, point.y);
-    await page.waitForTimeout(50);
-    lastHint = await page.locator('#placement-hint').textContent() ?? '';
-    if (lastHint.includes('Click to place')) return point;
-  }
-  throw new Error(`No valid placement preview found. Last hint: ${lastHint}`);
 }
 
 async function advanceAndPlaceCurrent(page: Page, ticks: number): Promise<void> {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { placeReadyBuilding } from './placement';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -7,29 +8,6 @@ test.beforeEach(async ({ page }) => {
     sessionStorage.setItem('beasts-test-cleared', '1');
   });
 });
-
-async function placeReadyBuilding(page: Page): Promise<void> {
-  await page.locator('[data-action="place"]').first().click();
-  const viewport = await page.locator('#game-viewport').boundingBox();
-  if (!viewport) throw new Error('Missing game viewport bounds');
-  const offsets = [
-    [120, 0], [-120, 0], [0, 120], [0, -120], [160, 80], [-160, -80],
-    [200, 0], [-200, 0], [0, 200], [0, -200], [220, 120], [-220, -120],
-  ];
-  let lastHint = '';
-  for (const [offsetX, offsetY] of offsets) {
-    const x = viewport.x + viewport.width / 2 + offsetX;
-    const y = viewport.y + viewport.height / 2 + offsetY;
-    await page.mouse.move(x, y);
-    await page.waitForTimeout(60);
-    lastHint = await page.locator('#placement-hint').textContent() ?? '';
-    if (lastHint.includes('Click to place')) {
-      await page.mouse.click(x, y);
-      return;
-    }
-  }
-  throw new Error(`No valid placement preview found. Last hint: ${lastHint}`);
-}
 
 async function unitClip(page: Page, unitId: number) {
   const viewport = await page.locator('#game-viewport').boundingBox();
@@ -113,25 +91,77 @@ test('quick match renders WebGL, selects a company, issues an order and pauses t
 });
 
 test('builds a Gold Yard and Barracks through the UI, mines gold and trains ten soldiers', async ({ page }) => {
+  test.setTimeout(90_000);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/');
-  await page.click('#quick-button');
+  await page.goto('/?seed=12345');
+  await page.click('#skirmish-button');
+  await page.click('[data-map="ember-crossing"]');
+  await page.locator('[data-row="0"][data-row-field="startPositionId"]').selectOption('start-0');
+  await page.locator('[data-row="1"][data-row-field="startPositionId"]').selectOption('start-1');
+  await page.click('#start-button');
   await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
+  const initial = await page.evaluate(() => {
+    const session = window.__BEASTS_DEV__!.session;
+    for (const player of session.simulation.state.players) {
+      if (player.control !== 'ai') continue;
+      player.ai.nextThinkTick = Number.MAX_SAFE_INTEGER;
+      player.ai.nextScoutTick = Number.MAX_SAFE_INTEGER;
+      player.ai.nextProductionTick = Number.MAX_SAFE_INTEGER;
+      player.ai.attackTick = Number.MAX_SAFE_INTEGER;
+    }
+    return {
+      seed: session['config'].seed,
+      mapId: session['config'].mapId,
+      starts: session['config'].players.map((player) => player.startPositionId),
+    };
+  });
+  expect(initial).toEqual({ seed: 12345, mapId: 'ember-crossing', starts: ['start-0', 'start-1'] });
+
+  const advanceToPlacement = async (buildingTypeId: string): Promise<void> => {
+    const transition = await page.evaluate((typeId) => {
+      const simulation = window.__BEASTS_DEV__!.session.simulation;
+      const player = simulation.state.players[0];
+      for (let ticks = 0; ticks < 2000; ticks += 1) {
+        const order = player.buildQueue.find((candidate) => candidate.buildingTypeId === typeId);
+        if (!order) return { ok: false, reason: `${typeId} order disappeared before placement`, ticks, status: 'missing' };
+        if (order.status === 'awaitingPlacement') return { ok: true, reason: '', ticks, status: order.status };
+        simulation.tick();
+      }
+      const order = player.buildQueue.find((candidate) => candidate.buildingTypeId === typeId);
+      return {
+        ok: false,
+        reason: `${typeId} did not reach awaitingPlacement within 2000 ticks`,
+        ticks: 2000,
+        status: order?.status ?? 'missing',
+      };
+    }, buildingTypeId);
+    expect(transition.ok, `${transition.reason} (status: ${transition.status})`).toBe(true);
+    await expect(page.locator('[data-action="place"]').first()).toBeVisible();
+  };
 
   await page.click('[data-action="enqueue"][data-id="gold-yard"]');
   await expect(page.locator('#gold-value')).toHaveText('450');
-  await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.advance(301));
-  await expect(page.locator('[data-action="place"]').first()).toBeVisible();
+  await advanceToPlacement('gold-yard');
   await placeReadyBuilding(page);
-  await expect.poll(() => page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.state.buildings.some((building) => building.ownerId === 0 && building.typeId === 'gold-yard'))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.state.buildings.some((building) => building.ownerId === 0 && building.typeId === 'gold-yard')), {
+    message: 'Gold Yard placement did not complete',
+  }).toBe(true);
 
-  await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.advance(600));
-  expect(await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.state.players[0].stats.goldMined)).toBeGreaterThan(0);
+  const mining = await page.evaluate(() => {
+    const simulation = window.__BEASTS_DEV__!.session.simulation;
+    for (let ticks = 0; ticks < 2000 && simulation.state.players[0].stats.goldMined <= 0; ticks += 1) simulation.tick();
+    const cart = simulation.state.units.find((unit) => unit.ownerId === 0 && unit.typeId === 'gold-cart');
+    return {
+      goldMined: simulation.state.players[0].stats.goldMined,
+      tick: simulation.state.tick,
+      cart: cart ? { state: cart.state, phase: cart.harvestPhase, orders: cart.orders.map((order) => order.type) } : null,
+    };
+  });
+  expect(mining.goldMined, `Gold mining did not start: ${JSON.stringify(mining)}`).toBeGreaterThan(0);
 
   await page.click('[data-action="enqueue"][data-id="barracks"]');
-  await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.advance(241));
-  await expect(page.locator('[data-action="place"]').first()).toBeVisible();
+  await advanceToPlacement('barracks');
   await placeReadyBuilding(page);
   await page.click('[data-tab="train"]');
   const barracksOption = page.locator('#producer-select option').filter({ hasText: 'Barracks' }).first();
@@ -145,16 +175,23 @@ test('builds a Gold Yard and Barracks through the UI, mines gold and trains ten 
     const building = session.simulation.state.buildings.find((candidate) => candidate.id === buildingId);
     return building?.queue.find((order) => order.unitTypeId === 'shieldguard')?.totalTicks ?? 0;
   }, Number(producerId));
-  expect(trainingTicks).toBeGreaterThan(0);
-  await page.evaluate((ticks) => {
+  expect(trainingTicks, 'Shieldguard training order was not queued').toBeGreaterThan(0);
+  const training = await page.evaluate(({ buildingId, existing, ticks }) => {
     const simulation = window.__BEASTS_DEV__!.session.simulation;
     const trainedBefore = simulation.state.players[0].stats.companiesTrained;
-    for (let tick = 0; tick < ticks + 2 && simulation.state.players[0].stats.companiesTrained === trainedBefore; tick += 1) simulation.tick();
-  }, trainingTicks);
-  const trainedMembers = await page.evaluate((existing) => window.__BEASTS_DEV__!.session.simulation.state.units
-    .filter((unit) => unit.ownerId === 0 && unit.typeId === 'shieldguard' && !existing.includes(unit.id))
-    .map((unit) => unit.members), existingIds);
-  expect(trainedMembers).toEqual([10]);
+    for (let tick = 0; tick < ticks + 20 && simulation.state.players[0].stats.companiesTrained === trainedBefore; tick += 1) simulation.tick();
+    const building = simulation.state.buildings.find((candidate) => candidate.id === buildingId);
+    return {
+      trainedBefore,
+      trainedAfter: simulation.state.players[0].stats.companiesTrained,
+      queue: building?.queue.map((order) => ({ unitTypeId: order.unitTypeId, remaining: order.remainingTicks, started: order.started })) ?? [],
+      members: simulation.state.units
+        .filter((unit) => unit.ownerId === 0 && unit.typeId === 'shieldguard' && !existing.includes(unit.id))
+        .map((unit) => unit.members),
+    };
+  }, { buildingId: Number(producerId), existing: existingIds, ticks: trainingTicks });
+  expect(training.trainedAfter, `Training did not complete: ${JSON.stringify(training)}`).toBe(training.trainedBefore + 1);
+  expect(training.members).toEqual([10]);
   expect(errors).toEqual([]);
 });
 

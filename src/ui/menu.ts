@@ -18,7 +18,7 @@ export interface SkirmishSetup {
 }
 
 interface SetupCallbacks {
-  onStart(config: SkirmishConfig, setup: SkirmishSetup): void;
+  onStart(config: SkirmishConfig, setup: SkirmishSetup, options?: { persistSetup?: boolean }): void;
   onBack(): void;
 }
 
@@ -68,8 +68,7 @@ export function loadSetup(maps: SimulationMap[]): SkirmishSetup {
       row.team = Math.max(0, Math.min(7, Math.round(Number(row.team) || 0)));
       return row;
     });
-    if (rows.filter((row) => row.control === 'human').length !== 1) rows.forEach((row, index) => { row.control = index === 0 ? 'human' : row.control === 'human' ? 'ai' : row.control; });
-    return { mapId: map.id, rows };
+    return { mapId: map.id, rows: ensurePlayableRows(rows) };
   } catch {
     return fallback;
   }
@@ -102,6 +101,10 @@ export function setupToConfig(setup: SkirmishSetup, map: SimulationMap, seed = c
 }
 
 export function createSeed(): number {
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    const requested = Number(new URLSearchParams(window.location.search).get('seed'));
+    if (Number.isInteger(requested) && requested > 0 && requested <= 0xffffffff) return requested;
+  }
   const values = new Uint32Array(1);
   crypto.getRandomValues(values);
   return values[0] || 1;
@@ -136,14 +139,25 @@ export function showMainMenu(root: HTMLElement, maps: SimulationMap[], callbacks
       row.team = index;
       row.difficulty = 'normal';
     });
-    saveSetup(quick);
-    callbacks.onStart(setupToConfig(quick, map), quick);
+    callbacks.onStart(setupToConfig(quick, map), quick, { persistSetup: false });
   });
 }
 
 export function showSkirmishSetup(root: HTMLElement, maps: SimulationMap[], initial: SkirmishSetup, callbacks: SetupCallbacks): void {
   let setup = normalizeSetup(initial, maps);
   const render = (message = ''): void => {
+    const active = document.activeElement instanceof HTMLElement && root.contains(document.activeElement)
+      ? document.activeElement
+      : undefined;
+    const focusSelector = active?.dataset.row && active.dataset.rowField
+      ? `[data-row="${CSS.escape(active.dataset.row)}"][data-row-field="${CSS.escape(active.dataset.rowField)}"]`
+      : active?.dataset.map
+        ? `[data-map="${CSS.escape(active.dataset.map)}"]`
+        : active?.dataset.preset
+          ? `[data-preset="${CSS.escape(active.dataset.preset)}"]`
+          : active?.id
+            ? `#${CSS.escape(active.id)}`
+            : undefined;
     const map = maps.find((candidate) => candidate.id === setup.mapId) ?? maps[0];
     setup.mapId = map.id;
     root.innerHTML = `
@@ -185,6 +199,7 @@ export function showSkirmishSetup(root: HTMLElement, maps: SimulationMap[], init
       </main>`;
     drawPreviews(root, maps);
     bind();
+    if (focusSelector) root.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
   };
 
   const bind = (): void => {
@@ -258,11 +273,35 @@ export function showHelp(root: HTMLElement, onBack: () => void): void {
 
 function normalizeSetup(setup: SkirmishSetup, maps: SimulationMap[]): SkirmishSetup {
   const map = maps.find((candidate) => candidate.id === setup.mapId) ?? maps[0];
-  return { mapId: map.id, rows: resizeRows(setup.rows, map.starts.length) };
+  return { mapId: map.id, rows: ensurePlayableRows(resizeRows(setup.rows, map.starts.length)) };
 }
 
 function resizeRows(rows: SkirmishRow[], length: number): SkirmishRow[] {
   return Array.from({ length }, (_, slot) => ({ ...defaultRow(slot), ...rows.find((row) => row.slot === slot), slot }));
+}
+
+function ensurePlayableRows(rows: SkirmishRow[]): SkirmishRow[] {
+  const humans = rows.filter((row) => row.control === 'human');
+  const retainedHuman = humans[0];
+  for (const row of humans.slice(1)) row.control = 'ai';
+  if (!retainedHuman) {
+    const promoted = rows.find((row) => row.control !== 'closed') ?? rows[0];
+    if (promoted) promoted.control = 'human';
+  }
+  const human = rows.find((row) => row.control === 'human');
+  if (!human) return rows;
+
+  let opponent = rows.find((row) => row.slot !== human.slot && row.control === 'ai');
+  if (!opponent) {
+    opponent = rows.find((row) => row.slot !== human.slot);
+    if (opponent) opponent.control = 'ai';
+  }
+  const active = rows.filter((row) => row.control !== 'closed');
+  if (active.length > 1 && new Set(active.map((row) => row.team)).size === 1) {
+    const other = active.find((row) => row.slot !== human.slot);
+    if (other) other.team = (human.team + 1) % 8;
+  }
+  return rows;
 }
 
 function mapCard(map: SimulationMap, selected: string): string {

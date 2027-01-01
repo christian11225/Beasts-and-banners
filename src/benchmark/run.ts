@@ -76,9 +76,10 @@ async function main(): Promise<void> {
     const headless = runHeadlessBenchmark({ maxTicks: options.maxTicks, sampleEvery: 300 });
     const populatedSoldiers = headless.populate.soldiersAdded;
     const centralSoldiers = headless.populate.perPlayer.reduce((sum, entry) => sum + entry.soldiers, 0);
-    console.log(`Pre-population: ${headless.populate.companiesSpawned} extra companies, ${populatedSoldiers} soldiers added at tick 0 (${centralSoldiers} in the two central zones; initial base companies are not on screen).`);
+    console.log(`Pre-population: ${headless.populate.companiesSpawned} extra companies, ${populatedSoldiers} soldiers added at tick 0 (${centralSoldiers} in the two designed western-pass zones; initial base companies are not on screen).`);
     console.log(`Headless run: ${headless.endTick} ticks, status ${headless.status}, max on-screen member sprites at fixed camera ${headless.maxOnScreenSoldiers}, best camera ${headless.maxBestOnScreenSoldiers}.`);
     console.log(`Battle regions (attack events): ${JSON.stringify(headless.regionAttacksTotal)}`);
+    console.log(`Designed-zone attacks: ${JSON.stringify(headless.zoneAttacksTotal)}; minimum on-screen sprites in measurement window ${headless.minOnScreenSoldiersInMeasurementWindow}.`);
     const topCells = Object.entries(headless.battleCellsTotal).sort((a, b) => b[1] - a[1]).slice(0, 6);
     console.log(`Top battle cells: ${JSON.stringify(topCells)}`);
     console.log(`Attack events: ${headless.attackEventsTotal} total, ${headless.aiAttackEvents} by AI, ${headless.humanAttackEvents} by the human director.`);
@@ -92,6 +93,8 @@ async function main(): Promise<void> {
       maxOnScreenSoldiers: headless.maxOnScreenSoldiers,
       maxBestOnScreenSoldiers: headless.maxBestOnScreenSoldiers,
       regionAttacksTotal: headless.regionAttacksTotal,
+      zoneAttacksTotal: headless.zoneAttacksTotal,
+      minOnScreenSoldiersInMeasurementWindow: headless.minOnScreenSoldiersInMeasurementWindow,
       battleCellsTotal: headless.battleCellsTotal,
       attackEventsTotal: headless.attackEventsTotal,
       aiAttackEvents: headless.aiAttackEvents,
@@ -123,7 +126,7 @@ async function main(): Promise<void> {
     console.log(`Measurement: ${m.frameStats.frames} frames in ${m.wallSeconds.toFixed(1)}s -> fps ${m.frameStats.fps.toFixed(2)} (strict target ${TARGET_FPS}), frame ms mean ${m.frameStats.meanMs.toFixed(1)} p50 ${m.frameStats.p50Ms.toFixed(1)} p95 ${m.frameStats.p95Ms.toFixed(1)} (target <= ${TARGET_P95_FRAME_MS}) p99 ${m.frameStats.p99Ms.toFixed(1)} max ${m.frameStats.maxMs.toFixed(1)}.`);
     console.log(`On-screen member sprites: min ${m.spriteStats.min}, p5 ${m.spriteStats.p5.toFixed(0)}, mean ${m.spriteStats.mean.toFixed(0)}, max ${m.spriteStats.max}, >=1000 in ${(m.spriteStats.fractionAtOrAbove1000 * 100).toFixed(1)}% of samples (target >= ${MIN_VISIBLE_SOLDIER_SPRITES}).`);
     console.log(`Simulation backlog: max tick lag ${m.maxTickLag.toFixed(1)}, final ${m.finalTickLag.toFixed(1)}, slope ${m.backlogSlopeTicksPerSecond.toFixed(2)} ticks/s.`);
-    console.log(`Battles: ${m.attackEvents} attack events (${m.aiAttackEvents} by AI) in regions ${JSON.stringify(m.regionAttacks)}; cells ${JSON.stringify(Object.entries(m.battleCells).sort((a, b) => b[1] - a[1]).slice(0, 6))}.`);
+    console.log(`Battles: ${m.attackEvents} attack events (${m.aiAttackEvents} by AI) in regions ${JSON.stringify(m.regionAttacks)}; designed zones ${JSON.stringify(m.zoneAttacks)}; cells ${JSON.stringify(Object.entries(m.battleCells).sort((a, b) => b[1] - a[1]).slice(0, 6))}.`);
     console.log(`Verdict: ${JSON.stringify(result.verdict)}`);
     if (browser.pageErrors.length > 0) console.log(`Page errors: ${JSON.stringify(browser.pageErrors)}`);
   }

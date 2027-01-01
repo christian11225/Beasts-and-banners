@@ -29,8 +29,12 @@ import {
 import {
   BENCHMARK_MAP_ID,
   BENCHMARK_CAMERA_CENTER,
+  BENCHMARK_MEASUREMENT_END_TICK,
+  BENCHMARK_WARMUP_TICKS,
   BenchmarkDirector,
+  benchmarkZoneIdsForAttack,
   createBenchmarkConfig,
+  createBenchmarkZoneAttackCounts,
   DEFAULT_VIEWPORT,
   populateBenchmarkScenario,
   type DirectorStats,
@@ -66,6 +70,7 @@ export interface HeadlessSample {
   bestCenter: Point;
   players: HeadlessPlayerSample[];
   regionAttacksWindow: Partial<Record<MapRegion, number>>;
+  zoneAttacksWindow: Record<string, number>;
 }
 
 export interface HeadlessRunOptions {
@@ -91,6 +96,7 @@ export interface HeadlessRunResult {
   status: string;
   winningTeam: number | 'draw' | undefined;
   regionAttacksTotal: Partial<Record<MapRegion, number>>;
+  zoneAttacksTotal: Record<string, number>;
   battleCellsTotal: Record<string, number>;
   attackEventsTotal: number;
   aiAttackEvents: number;
@@ -99,7 +105,7 @@ export interface HeadlessRunResult {
   aiActivity: Array<{ playerId: number; companiesTrained: number; buildingsConstructed: number; goldMined: number; enemiesDestroyed: number }>;
   maxOnScreenSoldiers: number;
   maxBestOnScreenSoldiers: number;
-  minOnScreenSoldiersAfterWarmup: number;
+  minOnScreenSoldiersInMeasurementWindow: number;
 }
 
 export const DEFAULT_CAMERA_CENTER: Point = BENCHMARK_CAMERA_CENTER;
@@ -123,8 +129,10 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
   const samples: HeadlessSample[] = [];
   const hashes: number[] = [];
   const regionAttacksTotal: Partial<Record<MapRegion, number>> = {};
+  const zoneAttacksTotal = createBenchmarkZoneAttackCounts();
   const battleCellsTotal: Record<string, number> = {};
   let regionAttacksWindow: Partial<Record<MapRegion, number>> = {};
+  let zoneAttacksWindow = createBenchmarkZoneAttackCounts();
   let attackEventsTotal = 0;
   let aiAttackEvents = 0;
   let humanAttackEvents = 0;
@@ -139,6 +147,13 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
       const region = regionOf({ x: event.x, y: event.y }, state.map.width, state.map.height);
       regionAttacksTotal[region] = (regionAttacksTotal[region] ?? 0) + 1;
       regionAttacksWindow[region] = (regionAttacksWindow[region] ?? 0) + 1;
+      for (const zoneId of benchmarkZoneIdsForAttack(
+        { x: event.x, y: event.y },
+        { x: event.targetX, y: event.targetY },
+      )) {
+        zoneAttacksTotal[zoneId] = (zoneAttacksTotal[zoneId] ?? 0) + 1;
+        zoneAttacksWindow[zoneId] = (zoneAttacksWindow[zoneId] ?? 0) + 1;
+      }
       const cell = battleCellOf({ x: event.x, y: event.y });
       battleCellsTotal[cell] = (battleCellsTotal[cell] ?? 0) + 1;
     }
@@ -174,8 +189,10 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
         };
       }),
       regionAttacksWindow,
+      zoneAttacksWindow,
     });
     regionAttacksWindow = {};
+    zoneAttacksWindow = createBenchmarkZoneAttackCounts();
     if (options.collectHashes) hashes.push(hashGameState(state));
   };
 
@@ -187,8 +204,9 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
   }
   if (samples[samples.length - 1]?.tick !== state.tick) takeSample();
 
-  const warmupTick = Math.floor(maxTicks / 2);
-  const afterWarmup = samples.filter((sample) => sample.tick >= warmupTick);
+  const measurementSamples = samples.filter(
+    (sample) => sample.tick >= BENCHMARK_WARMUP_TICKS && sample.tick <= BENCHMARK_MEASUREMENT_END_TICK,
+  );
   return {
     mapId: BENCHMARK_MAP_ID,
     seed: config.seed,
@@ -200,6 +218,7 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
     status: state.status,
     winningTeam: state.winningTeam,
     regionAttacksTotal,
+    zoneAttacksTotal,
     battleCellsTotal,
     attackEventsTotal,
     aiAttackEvents,
@@ -216,7 +235,9 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
       })),
     maxOnScreenSoldiers: samples.reduce((max, sample) => Math.max(max, sample.onScreenSoldiers), 0),
     maxBestOnScreenSoldiers: samples.reduce((max, sample) => Math.max(max, sample.bestOnScreenSoldiers), 0),
-    minOnScreenSoldiersAfterWarmup: afterWarmup.reduce((min, sample) => Math.min(min, sample.onScreenSoldiers), Number.POSITIVE_INFINITY),
+    minOnScreenSoldiersInMeasurementWindow: measurementSamples.length > 0
+      ? measurementSamples.reduce((min, sample) => Math.min(min, sample.onScreenSoldiers), Number.POSITIVE_INFINITY)
+      : 0,
   };
 }
 

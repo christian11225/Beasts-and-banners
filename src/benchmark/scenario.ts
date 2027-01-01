@@ -29,12 +29,18 @@
  * incremented directly, no sprites are hidden or merged, and no unit stats
  * are changed. From tick 0 onward the normal simulation runs unchanged.
  *
- * The zones are centered at (66,80) and (94,80), with two players and 56
- * companies per side in an 8-column by 7-row formation. Opposing front lines
- * start four tiles apart. Zone A is players 0,1 versus 4,5; zone B is players
- * 6,7 versus 2,3. Shared team vision lets the human view both battles.
+ * The zones are the north and south entrances of the western pass at (60,72)
+ * and (60,87). Each side has two players and 56 companies: 12 in two front
+ * columns and 44 in two broad reserve rows. The real rock walls channel
+ * movement and sight through the pass instead of exposing every reserve to
+ * the first melee. Zone A is players 0,1 versus 4,5; zone B is players 6,7
+ * versus 2,3. Shared team vision lets the human view both battles.
+ *
+ * The extra companies use each faction's normal spear company. This is a
+ * scenario composition choice, not a stat or combat-rule modification.
  */
 
+import { BALANCE } from '../game-data/balance';
 import { issueCommand } from '../simulation/commands';
 import { validatePlacement } from '../simulation/economy';
 import { getArmyLimit } from '../simulation/progression';
@@ -52,8 +58,8 @@ import type {
 } from '../simulation/types';
 
 export const BENCHMARK_MAP_ID = 'the-broken-march' as const;
-/** Center of the 160x160 Broken March and its central east-west corridor. */
-export const BENCHMARK_CAMERA_CENTER: Point = { x: 80, y: 80 };
+/** Fixed normal-zoom camera covering both entrances of the western pass. */
+export const BENCHMARK_CAMERA_CENTER: Point = { x: 60, y: 80 };
 /** Fixed seed: the scenario is fully reproducible. */
 export const BENCHMARK_SEED = 0x5eed1234;
 /** Additional ten-member companies spawned per player at tick 0. */
@@ -64,6 +70,8 @@ export const BENCHMARK_HOUSES_PER_PLAYER = 4;
 export const MIN_VISIBLE_SOLDIER_SPRITES = 1000;
 /** Measurement window after warmup. */
 export const MEASUREMENT_SECONDS = 120;
+export const BENCHMARK_WARMUP_TICKS = 2700;
+export const BENCHMARK_MEASUREMENT_END_TICK = BENCHMARK_WARMUP_TICKS + MEASUREMENT_SECONDS * BALANCE.ticksPerSecond;
 /** Frame-time targets from the brief. Verdicts are strict: no tolerance. */
 export const TARGET_FPS = 60;
 export const TARGET_P95_FRAME_MS = 33;
@@ -72,24 +80,42 @@ export interface BenchmarkZone {
   id: string;
   name: string;
   center: Point;
-  /** Player ids whose companies form the west side of the zone. */
-  westPlayers: number[];
-  /** Player ids whose companies form the east side of the zone. */
-  eastPlayers: number[];
+  /** Player ids whose companies form the north side of the zone. */
+  northPlayers: number[];
+  /** Player ids whose companies form the south side of the zone. */
+  southPlayers: number[];
 }
 
 export const BENCHMARK_ZONES: BenchmarkZone[] = [
-  { id: 'zone-a', name: 'West Pass', center: { x: 66, y: 80 }, westPlayers: [0, 1], eastPlayers: [4, 5] },
-  { id: 'zone-b', name: 'East Pass', center: { x: 94, y: 80 }, westPlayers: [6, 7], eastPlayers: [2, 3] },
+  { id: 'zone-a', name: 'North Pass', center: { x: 60, y: 72 }, northPlayers: [0, 1], southPlayers: [4, 5] },
+  { id: 'zone-b', name: 'South Pass', center: { x: 60, y: 87 }, northPlayers: [6, 7], southPlayers: [2, 3] },
 ];
+/** Attacks in or directly against each designed battle zone, in map tiles. */
+export const BENCHMARK_ZONE_RADIUS = 7;
+/** Minimum real attacks in every designed zone during the measurement window. */
+export const MIN_ZONE_ATTACKS_PER_MEASUREMENT = 100;
+
+/** Returns each designed zone containing either endpoint of an attack, once. */
+export function benchmarkZoneIdsForAttack(source: Point, target: Point): string[] {
+  const inZone = (point: Point, zone: BenchmarkZone): boolean =>
+    (point.x - zone.center.x) ** 2 + (point.y - zone.center.y) ** 2 <= BENCHMARK_ZONE_RADIUS ** 2;
+  return BENCHMARK_ZONES
+    .filter((zone) => inZone(source, zone) || inZone(target, zone))
+    .map((zone) => zone.id);
+}
+
+export function createBenchmarkZoneAttackCounts(): Record<string, number> {
+  return Object.fromEntries(BENCHMARK_ZONES.map((zone) => [zone.id, 0]));
+}
 
 /** Default benchmark viewport: a 1920x1080 window minus the game chrome. */
 export const DEFAULT_VIEWPORT = { width: 1628, height: 874 };
 
 /**
- * The eight-slot 4v4 config. Team 0 holds the four western starts, team 1
- * the four eastern starts, so AI armies naturally funnel through the central
- * corridor where the battle zones are. All AI slots are hard difficulty.
+ * The eight-slot 4v4 config. Team 0 holds the four western starts and team 1
+ * the four eastern starts. Pre-placed companies contest both western passes;
+ * normal AI reinforcement and attack orders still originate from the real
+ * bases. All AI slots are hard difficulty.
  */
 export function createBenchmarkConfig(): SkirmishConfig {
   return {
@@ -115,31 +141,43 @@ export function basicCompanyId(registry: RulesRegistry, faction: PlayerState['fa
   return company.id;
 }
 
+const BENCHMARK_LINE_COMPANIES: Record<PlayerState['faction'], string> = {
+  humans: 'royal-pikemen',
+  orcs: 'hook-spears',
+  elves: 'thorn-wardens',
+};
+
 export interface PopulateReport {
   companiesSpawned: number;
   soldiersAdded: number;
-  perPlayer: Array<{ playerId: number; zoneId: string; side: 'west' | 'east'; companies: number; soldiers: number }>;
+  perPlayer: Array<{ playerId: number; zoneId: string; side: 'north' | 'south'; companies: number; soldiers: number }>;
   totalCompanies: number;
   totalSoldiers: number;
 }
 
 /**
- * Deterministic formation slot for one company of one player inside a zone.
- * Each side of a zone holds two players x 28 companies = 56 companies in an
- * 8-column x 7-row grid. The two sides face each other across a four-tile
- * gap (inside company sight range, so the battle starts immediately).
+ * Deterministic formation slot for one company of one player inside a pass.
+ * Each side holds two players x 28 companies = 56 companies. The oldest 12
+ * occupy two six-company front columns; the other 44 occupy two 22-company
+ * reserve rows in the open ground behind the rock wall.
  */
-export function formationPoint(zone: BenchmarkZone, side: 'west' | 'east', playerIndex: number, companyIndex: number): Point {
-  // Interleave the two players in each seven-row column. Contiguous player
-  // blocks would put the second player far from the opposing line, outside
-  // sight and outside the measured battle.
+export function formationPoint(zone: BenchmarkZone, side: 'north' | 'south', playerIndex: number, companyIndex: number): Point {
   const position = companyIndex * 2 + playerIndex; // 0..55 per side
-  const column = Math.floor(position / 7); // 0..7
-  const row = position % 7; // 0..6
-  const direction = side === 'west' ? -1 : 1;
+  const direction = side === 'north' ? -1 : 1;
+  if (position < 12) {
+    const column = Math.floor(position / 6);
+    const row = position % 6;
+    return {
+      x: zone.center.x - 3 + row,
+      y: zone.center.y + direction * (2 + column * 1.2),
+    };
+  }
+  const reserve = position - 12;
+  const column = Math.floor(reserve / 22);
+  const row = reserve % 22;
   return {
-    x: zone.center.x + direction * (2 + column * 1.2),
-    y: zone.center.y - 3 + row,
+    x: zone.center.x - 11 + row,
+    y: zone.center.y + direction * (2 + (column + 2) * 1.2),
   };
 }
 
@@ -180,12 +218,12 @@ export function populateBenchmarkScenario(state: GameState, registry: RulesRegis
   let companiesSpawned = 0;
   let soldiersAdded = 0;
   for (const zone of BENCHMARK_ZONES) {
-    for (const side of ['west', 'east'] as const) {
-      const players = side === 'west' ? zone.westPlayers : zone.eastPlayers;
+    for (const side of ['north', 'south'] as const) {
+      const players = side === 'north' ? zone.northPlayers : zone.southPlayers;
       players.forEach((playerId, playerIndex) => {
         const player = state.players[playerId];
         if (!player) throw new Error(`Benchmark zone references unknown player ${playerId}`);
-        const companyId = basicCompanyId(registry, player.faction);
+        const companyId = BENCHMARK_LINE_COMPANIES[player.faction];
         const rules = registry.getUnit(companyId)!;
         const requiredPopulation = player.usedPopulation + EXTRA_COMPANIES_PER_PLAYER * rules.population;
         if (getArmyLimit(state, registry, playerId) < requiredPopulation) {
@@ -233,18 +271,18 @@ const DIRECTOR_GROUP_SIZE = 7;
 
 /**
  * Waypoints for the human main body, all inside the default 1628x874 viewport
- * when the camera is centered on (80, 80) at zoom 1, so rotating orders
- * change routes without pushing the army off the measured screen.
+ * when the camera is centered on (60, 80) at zoom 1, so rotating orders
+ * change routes through both passes without pushing the army off the screen.
  */
 export const DIRECTOR_WAYPOINTS: Point[] = [
-  { x: 66, y: 76 },
-  { x: 80, y: 80 },
-  { x: 94, y: 76 },
-  { x: 94, y: 84 },
-  { x: 80, y: 80 },
-  { x: 66, y: 84 },
+  { x: 60, y: 72 },
   { x: 60, y: 80 },
-  { x: 100, y: 80 },
+  { x: 60, y: 87 },
+  { x: 66, y: 80 },
+  { x: 60, y: 80 },
+  { x: 54, y: 80 },
+  { x: 60, y: 64 },
+  { x: 60, y: 80 },
 ];
 
 export interface DirectorStats {
@@ -423,7 +461,7 @@ export class BenchmarkDirector {
     ).sort((a, b) => a.members - b.members || a.id - b.id).slice(0, DIRECTOR_GROUP_SIZE);
     if (wounded.length === 0) return;
     // Rally behind the human's zone-A line, still inside the measured viewport.
-    const rally = { x: 60, y: 80 };
+    const rally = { x: 60, y: 64 };
     if (this.issue(simulation, { type: 'move', playerId: player.id, unitIds: wounded.map((unit) => unit.id), point: rally })) {
       this.stats.retreats += wounded.length;
       this.stats.largestRetreatGroup = Math.max(this.stats.largestRetreatGroup, wounded.length);
@@ -436,8 +474,8 @@ export class BenchmarkDirector {
     const keep = this.ownBuildings(state, player.id).find((building) => registry.getBuilding(building.typeId)?.role === 'keep');
     const home = keep ? buildingCenter(keep) : player.start;
     const army = this.militaryUnits(state, registry, player.id);
-    // Keep a two-company home guard at the Keep; send everything else,
-    // including fresh reinforcements, to the rotating front waypoint.
+    // Keep a two-company home guard at the Keep; send up to seven healthy
+    // companies, including fresh reinforcements, to the rotating waypoint.
     const byDistance = [...army].sort(
       (a, b) => Math.hypot(a.x - home.x, a.y - home.y) - Math.hypot(b.x - home.x, b.y - home.y) || a.id - b.id,
     );

@@ -17,7 +17,7 @@ between verified behavior and remaining playtest/deployment limitations.
 | Lint | `npm run lint` | ESLint over client, server, tests and tooling. |
 | Typecheck | `npm run typecheck` | Strict client/tests config and separate server config. |
 | Unit + server tests | `npm test` / `npm run test:unit` | Vitest behavior, integration, game-data and server suites. |
-| Browser tests | `npm run test:e2e` | Fourteen Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add fourteen in Firefox. |
+| Browser tests | `npm run test:e2e` | Twenty-two Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add twenty-two in Firefox. |
 | NixOS browsers | `nix-shell -p nodejs_22 chromium firefox --run './scripts/test-browsers-nixos.sh'` | Both browser projects with dynamically derived Firefox libraries. |
 | Production build | `npm run build` | Typecheck, Vite client build and compiled Node server. |
 | Dependency audit | `npm audit --audit-level=high` | Known vulnerabilities in the locked dependency tree. |
@@ -62,15 +62,21 @@ between verified behavior and remaining playtest/deployment limitations.
   reserved population caps, defensive Easy behavior, one-company raids, no
   attacks on unexplored starts, explicit-target invalidation after vision loss,
   last-seen-only points and filtered-view data leaks.
+- Report regressions for fair rotated unit/tower acquisition budgets (including
+  failed searches and direct combat initialization), one shared diagonal-corner
+  rule for A* and smoothing, and AI planning guards that count queued and active
+  under-construction role buildings without treating them as completed producers.
 - A complete Normal-AI Conquest match against an idle human.
 
 ### Benchmark (`tests/unit/benchmark.test.ts`)
 
 Cover the eight-slot 160×160 config, 28-company real pre-population and House-aware
-population accounting, formation determinism, director commands, per-member
-projection/counting, strict backlog stability, long-headless AI activity and
-identical replay hashes. See **[benchmark-results.md](benchmark-results.md)**
-for measured performance, the explicit strict 60 FPS miss and long-run attrition.
+population accounting, unique/passable western-pass formations, director commands,
+per-member projection/counting, strict backlog stability, identical replay hashes,
+real attacks in every designed zone and sustained sprites throughout the fixed
+2700–5100 headless measurement window. See **[benchmark-results.md](benchmark-results.md)**
+for measured performance, the explicit strict FPS and browser-sprite misses, the
+browser/headless fog difference and long-run attrition.
 
 ### Server (`tests/server`)
 
@@ -84,7 +90,7 @@ widget with no callback.
 
 ### Browser (`tests/e2e`)
 
-Fourteen scenarios run in each browser (28 total executions when both are enabled):
+Twenty-two scenarios run in each browser (44 total executions when both are enabled):
 
 1. Skirmish setup persistence, per-AI Easy/Normal/Hard selection and team presets.
 2. WebGL quick match, selection, movement order and pause.
@@ -105,11 +111,59 @@ Fourteen scenarios run in each browser (28 total executions when both are enable
     to 4,500 and registered storage to 3,000 through the real build/place UI.
 14. Storage destruction followed by sidebar cancellation, proving a conserved
     pending refund in both simulation state and the HUD.
+15. Cancellation of a ready-to-place building after Escape, with the normal
+    refund and immediate release of the shared build queue.
+16. Quick Start and Rematch preserving the saved custom Skirmish setup while
+    reusing the current match configuration for the rematch.
+17. Map shrinking retaining exactly one human, an AI opponent and distinct teams.
+18. Pause as an accessible modal with initial focus, Tab trapping, inert
+    background, working Escape and focus restoration.
+19. Lobby re-rendering preserving the same row/map control focus.
+20. Pause, selection and scrollable sidebar remaining usable at 900×520.
+21. The same compact-HUD check at 1024×576 (browser-zoom-equivalent).
+22. Match and renderer code loading only after the player starts a match.
 
-## Current local improvement verification (unpublished)
+## Report-fix verification (local pre-publication checks)
 
-The current improvement pass has **not** been committed, pushed or deployed. The
-following checks were run locally on Node **22.24.0**:
+The following checks were run locally on Node **22.24.0** before publication.
+They are historical test evidence, not by themselves a claim of deployment:
+
+- `npm run typecheck` and `npm run lint` — clean.
+- `npm test -- --reporter=dot` — **235/235 tests passed across 19 files**.
+- `npm run build` — production client and server builds succeeded without a
+  chunk-size warning. The initial menu chunk is **72.07 kB** and the lazy match
+  chunk is **446.50 kB** before gzip.
+- NixOS browser wrapper — **22/22 Chromium + 22/22 Firefox scenarios passed**
+  (**44/44 total**), including every new report regression.
+- The Gold Yard/Barracks economy scenario passed **3/3 repeated runs** in
+  **16.3 s, 19.0 s and 19.0 s**, using a fixed map/seed/start positions and
+  explicit queue/mining/training transitions.
+- Lazy-loading menu measurement, five fresh Chromium contexts per version:
+  median menu-ready time improved from **70.5 ms to 36.3 ms**; decoded initial
+  JavaScript fell from **514,198 to 72,077 bytes** and transfer size from
+  **151,527 to 20,887 bytes**. Raw runs are saved in
+  `menu-before-lazy-loading-result.json` and `menu-lazy-loading-result.json`.
+  A separate production-bundle smoke confirmed no game chunk before Quick Start,
+  the game/renderer chunks afterward, one WebGL canvas, a visible match timer and
+  no page errors.
+- `npm audit --audit-level=high` — **0 vulnerabilities**.
+- `nix-shell -p shellcheck --run 'shellcheck scripts/deploy.sh scripts/rollback.sh scripts/test-browsers-nixos.sh'` — clean.
+- `npx tsx scripts/headless-smoke.ts` — Normal AI defeated the idle human at tick
+  **13,199** (**659 simulated seconds**), with 5 companies trained and 3,000 gold
+  mined. This proves a complete rules route, not the 15–25 minute target against
+  an active human.
+- Headed hardware-GPU Large benchmark — **59.91596 FPS** (strict 60 FPS **miss**),
+  **16.8 ms p95**, **min 945 / p5 998.9** on-screen member sprites (**226/240**
+  samples at or above 1,000), and stable backlog (max 0.92, final −0.048, slope
+  −0.001533 ticks/s). Both designed zones and real AI passed. The strict
+  sustained-sprite verdict also **missed**. The complete report is
+  `benchmark-headed-result.json`, SHA-256
+  `8498bb712b703908c1215c4c84c6af4889e0c5414e0b40a97e1d5c550d17a1d7`.
+
+## Previous local improvement verification (historical)
+
+That earlier improvement pass was also local and unpublished. The following
+historical checks were run locally on Node **22.24.0**:
 
 - `npm run typecheck` and `npm run lint` — clean.
 - `npm test -- --reporter=dot` — **226/226 tests passed across 18 files**, including
@@ -228,16 +282,17 @@ production checks; the strict CSP remains enabled.
   ally team match has not been played manually from start to finish.
 - Automated siege, elephant, patrol, minimap, multi-company and animation checks
   are not a substitute for every manual balance/feel playtest.
-- The strict 60 FPS average target was missed at **59.9307 FPS** in the current
-  local run; p95, sprite-count and backlog targets passed. Software WebGL is not
-  represented as hardware performance. Long attrition eventually lowers sprite
-  counts after the measured window; this is documented rather than hidden.
-- The current improvement pass is **local and unpublished**. No new HTTPS,
-  Turnstile or production deployment verification has been performed or claimed.
+- The current headed benchmark missed strict 60 FPS at **59.91596 FPS** and the
+  sustained-sprite target at **min 945 / p5 998.9**; 226/240 samples reached
+  1,000. p95, backlog, real AI and both designed zones passed. Software WebGL is
+  not represented as hardware performance. Long attrition eventually lowers
+  sprite counts after the measured window; this is documented rather than hidden.
+- The local report-fix checks do not imply production verification; only the
+  dedicated production entries above describe the releases they actually cover.
 - Building selling is not implemented even though the data model has an
   `isSellable` flag. The Keep is not sellable, movable or rebuildable.
 - Sessions are in memory; a service restart signs browsers out and requires a
   fresh verification. Local singleplayer only; no accounts, multiplayer,
   campaign, map editor, touch controls or mid-match saves in v1.
-- The production smoke test verified the identical game bundle and core route;
-  it did not include a full human-played match or a new production benchmark.
+- The previous deployment smoke test verified the identical game bundle and core
+  route; it did not include a full human-played match or a new production benchmark.

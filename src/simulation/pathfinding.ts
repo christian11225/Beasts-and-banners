@@ -57,6 +57,15 @@ const DIRECTIONS = [
   [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
 ] as const;
 
+/**
+ * One shared corner-step rule for A* and smoothing: a diagonal step from
+ * (x, y) by (dx, dy) is allowed only when both orthogonal cells are passable,
+ * so no path may cut a blocked corner.
+ */
+function diagonalStepPassable(grid: PathGrid, x: number, y: number, dx: number, dy: number): boolean {
+  return grid.isPassable(x + dx, y) && grid.isPassable(x, y + dy);
+}
+
 function heuristic(a: number, b: number, width: number): number {
   const ax = a % width;
   const ay = Math.floor(a / width);
@@ -134,7 +143,7 @@ export function findPath(
       const ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= grid.width || ny >= grid.height) continue;
       if (!grid.isPassable(nx, ny)) continue;
-      if (dx !== 0 && dy !== 0 && (!grid.isPassable(x + dx, y) || !grid.isPassable(x, y + dy))) continue;
+      if (dx !== 0 && dy !== 0 && !diagonalStepPassable(grid, x, y, dx, dy)) continue;
       const nextIndex = ny * grid.width + nx;
       if (closed[nextIndex]) continue;
       const nextCost = costs[current.index] + moveCost;
@@ -190,7 +199,11 @@ function linePassable(grid: PathGrid, from: Point, to: Point): boolean {
     if (!grid.isPassable(x, y)) return false;
     if (x === targetX && y === targetY) return true;
     const doubled = error * 2;
-    if (doubled > -dy) { error -= dy; x += sx; }
-    if (doubled < dx) { error += dx; y += sy; }
+    const stepX = doubled > -dy;
+    const stepY = doubled < dx;
+    // Same corner rule as A*: a diagonal step may not cut a blocked corner.
+    if (stepX && stepY && !diagonalStepPassable(grid, x, y, sx, sy)) return false;
+    if (stepX) { error -= dy; x += sx; }
+    if (stepY) { error += dx; y += sy; }
   }
 }

@@ -111,6 +111,8 @@ export interface MeasurementResult {
   spriteSamples: SpriteSample[];
   spriteStats: SpriteStats;
   regionAttacks: Record<string, number>;
+  /** Real attacks with either endpoint inside each designed battle zone. */
+  zoneAttacks: Record<string, number>;
   battleCells: Record<string, number>;
   attackEvents: number;
   aiAttackEvents: number;
@@ -154,6 +156,7 @@ export interface BrowserBenchmarkResult {
     noGrowingBacklog: boolean;
     matchStayedAlive: boolean;
     battlesInMultipleLocations: boolean;
+    battlesInEachDesignedZone: boolean;
     aiActive: boolean;
   };
 }

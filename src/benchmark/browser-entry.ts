@@ -45,13 +45,17 @@ import {
   BENCHMARK_MAP_ID,
   BENCHMARK_CAMERA_CENTER,
   BENCHMARK_SEED,
+  BENCHMARK_WARMUP_TICKS,
   BENCHMARK_ZONES,
   BenchmarkDirector,
+  benchmarkZoneIdsForAttack,
   createBenchmarkConfig,
+  createBenchmarkZoneAttackCounts,
   DEFAULT_VIEWPORT,
   EXTRA_COMPANIES_PER_PLAYER,
   MEASUREMENT_SECONDS,
   MIN_VISIBLE_SOLDIER_SPRITES,
+  MIN_ZONE_ATTACKS_PER_MEASUREMENT,
   populateBenchmarkScenario,
   TARGET_FPS,
   TARGET_P95_FRAME_MS,
@@ -78,9 +82,8 @@ export interface BenchStartOptions {
 }
 
 export interface BenchWarmupOptions {
+  /** Fixed simulation tick at which warmup ends and measurement begins. */
   minTicks?: number;
-  maxTicks?: number;
-  targetOnScreenSoldiers?: number;
   sampleEvery?: number;
   chunkTicks?: number;
   cameraCenter?: Point;
@@ -139,8 +142,8 @@ interface MeasurementState {
   spriteSamples: SpriteSample[];
   tickLagSamples: number[];
   recenters: RecenterRecord[];
-  lastRecenterWall: number;
   regionAttacks: Record<string, number>;
+  zoneAttacks: Record<string, number>;
   battleCells: Record<string, number>;
   attackEvents: number;
   aiAttackEvents: number;
@@ -165,7 +168,7 @@ const state: BenchState = {
   warmupWallStart: 0,
   warmupEndTick: 0,
   warmupEndRule: '',
-  warmupMaxTicks: 9000,
+  warmupMaxTicks: BENCHMARK_WARMUP_TICKS,
   measurement: null,
   lastResult: null,
   inputIndex: 0,
@@ -222,6 +225,12 @@ function recordAttackEvents(events: GameEvent[]): void {
         state.simulation!.state.map.height,
       );
       measurement.regionAttacks[region] = (measurement.regionAttacks[region] ?? 0) + 1;
+      for (const zoneId of benchmarkZoneIdsForAttack(
+        { x: event.x, y: event.y },
+        { x: event.targetX, y: event.targetY },
+      )) {
+        measurement.zoneAttacks[zoneId] = (measurement.zoneAttacks[zoneId] ?? 0) + 1;
+      }
       const cell = battleCellOf({ x: event.x, y: event.y });
       measurement.battleCells[cell] = (measurement.battleCells[cell] ?? 0) + 1;
     }
@@ -302,21 +311,26 @@ async function warmup(options: BenchWarmupOptions = {}): Promise<unknown> {
   const registry = state.registry;
   const director = state.director;
   if (!simulation || !registry || !director || !state.session) throw new Error('Benchmark not started.');
-  const minTicks = options.minTicks ?? 2700;
-  const maxTicks = options.maxTicks ?? 9000;
-  const target = options.targetOnScreenSoldiers ?? 1150;
+  const warmupTicks = options.minTicks ?? BENCHMARK_WARMUP_TICKS;
   const sampleEvery = options.sampleEvery ?? 300;
   const chunkTicks = options.chunkTicks ?? 150;
   const cameraCenter = options.cameraCenter ?? BENCHMARK_CAMERA_CENTER;
+  if (!Number.isInteger(warmupTicks) || warmupTicks < 0
+    || !Number.isInteger(sampleEvery) || sampleEvery <= 0
+    || !Number.isInteger(chunkTicks) || chunkTicks <= 0) {
+    throw new Error('Warmup tick must be a non-negative integer and sampling intervals must be positive integers.');
+  }
   state.phase = 'warmup';
   state.warmupWallStart = performance.now();
   state.warmupSamples = [];
-  state.warmupMaxTicks = maxTicks;
+  state.warmupMaxTicks = warmupTicks;
   const gameState = simulation.state;
 
   const sample = (): void => {
     const view = simulation.getView(0);
     const fixed = countSprites(view, { center: cameraCenter, zoom: 1, viewport: state.viewport });
+    // Best-camera values are diagnostic metadata only. They never select the
+    // warmup endpoint or the measurement camera.
     const best = bestCameraCenter(view, state.viewport, 1, 4, gameState.map.width, gameState.map.height);
     state.warmupSamples.push({
       tick: gameState.tick,
@@ -331,36 +345,30 @@ async function warmup(options: BenchWarmupOptions = {}): Promise<unknown> {
   };
 
   sample();
-  while (gameState.status === 'playing' && gameState.tick < maxTicks) {
-    for (let index = 0; index < chunkTicks && gameState.status === 'playing'; index += 1) {
+  while (gameState.status === 'playing' && gameState.tick < warmupTicks) {
+    for (let index = 0; index < chunkTicks && gameState.status === 'playing' && gameState.tick < warmupTicks; index += 1) {
       director.update(simulation, registry);
       simulation.tick();
     }
     // Yield so the paused game loop can render and the page stays responsive.
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (gameState.tick % sampleEvery < chunkTicks) sample();
-    const last = state.warmupSamples[state.warmupSamples.length - 1];
-    if (gameState.tick >= minTicks && last && last.onScreenSoldiers >= target) {
-      state.warmupEndRule = `tick >= ${minTicks} and on-screen soldiers ${last.onScreenSoldiers} >= ${target}`;
-      break;
-    }
   }
-  if (!state.warmupEndRule) {
-    state.warmupEndRule = gameState.status !== 'playing' ? 'match ended during warmup' : `reached maxTicks ${maxTicks}`;
-  }
-  sample();
+  state.warmupEndRule = gameState.status !== 'playing'
+    ? 'match ended during warmup'
+    : `reached fixed warmup tick ${warmupTicks}`;
+  if (state.warmupSamples[state.warmupSamples.length - 1]?.tick !== gameState.tick) sample();
   state.warmupEndTick = gameState.tick;
-  // Aim the camera at the densest battle for the measurement.
-  const last = state.warmupSamples[state.warmupSamples.length - 1];
-  const center = last && last.bestOnScreenSoldiers > 0 ? last.bestCenter : cameraCenter;
-  getRenderer(state.session).centerOn(center);
-  state.cameraCenter = center;
+  // The measurement uses the designed fixed camera at normal zoom. No
+  // best-case historical or mid-measurement recentering is allowed.
+  getRenderer(state.session).centerOn(cameraCenter);
+  state.cameraCenter = { ...cameraCenter };
   state.phase = 'ready';
   return {
     endTick: state.warmupEndTick,
     endRule: state.warmupEndRule,
     wallSeconds: (performance.now() - state.warmupWallStart) / 1000,
-    cameraCenter: center,
+    cameraCenter: { ...cameraCenter },
     samples: state.warmupSamples,
     status: gameState.status,
   };
@@ -387,28 +395,6 @@ function sampleSprites(measurement: MeasurementState, wallSeconds: number): void
   });
 }
 
-function maybeRecenter(measurement: MeasurementState, wallSeconds: number): void {
-  const simulation = state.simulation!;
-  const session = state.session!;
-  const lastSample = measurement.spriteSamples[measurement.spriteSamples.length - 1];
-  if (!lastSample) return;
-  if (lastSample.soldiers >= MIN_VISIBLE_SOLDIER_SPRITES) return;
-  if (wallSeconds - measurement.lastRecenterWall < 15) return;
-  const view = simulation.getView(0);
-  const camera = currentCamera(state.viewport);
-  const best = bestCameraCenter(view, state.viewport, camera.zoom, 4, simulation.state.map.width, simulation.state.map.height);
-  if (best.count.memberSprites <= lastSample.soldiers + 100) return;
-  measurement.lastRecenterWall = wallSeconds;
-  getRenderer(session).centerOn(best.center);
-  measurement.recenters.push({
-    wallSeconds,
-    center: best.center,
-    soldiersBefore: lastSample.soldiers,
-    soldiersAfter: best.count.memberSprites,
-    reason: `on-screen soldiers ${lastSample.soldiers} < ${MIN_VISIBLE_SOLDIER_SPRITES}; re-centered on densest battle`,
-  });
-}
-
 async function beginMeasurement(durationSeconds = MEASUREMENT_SECONDS): Promise<unknown> {
   const simulation = state.simulation;
   const session = state.session;
@@ -432,8 +418,8 @@ async function beginMeasurement(durationSeconds = MEASUREMENT_SECONDS): Promise<
     spriteSamples: [],
     tickLagSamples: [],
     recenters: [],
-    lastRecenterWall: -1000,
     regionAttacks: {},
+    zoneAttacks: createBenchmarkZoneAttackCounts(),
     battleCells: {},
     attackEvents: 0,
     aiAttackEvents: 0,
@@ -485,7 +471,6 @@ async function beginMeasurement(durationSeconds = MEASUREMENT_SECONDS): Promise<
       const expectedTicks = wallSeconds * ticksPerSecond;
       const actualTicks = gameState.tick - measurement.startTick;
       measurement.tickLagSamples.push(expectedTicks - actualTicks);
-      maybeRecenter(measurement, wallSeconds);
     }
     if (wallSeconds >= measurement.durationSeconds || gameState.status !== 'playing') {
       endMeasurement();
@@ -562,6 +547,9 @@ function collectResults(): BrowserBenchmarkResult {
       };
     });
   const battleCellsWithBattles = Object.entries(measurement.battleCells).filter(([, count]) => count >= 10);
+  const designedZonesWithBattles = BENCHMARK_ZONES.filter(
+    (zone) => (measurement.zoneAttacks[zone.id] ?? 0) >= MIN_ZONE_ATTACKS_PER_MEASUREMENT,
+  );
   const measurementResult: MeasurementResult = {
     durationSeconds: measurement.durationSeconds,
     wallSeconds,
@@ -576,6 +564,7 @@ function collectResults(): BrowserBenchmarkResult {
     spriteSamples: measurement.spriteSamples,
     spriteStats,
     regionAttacks: measurement.regionAttacks,
+    zoneAttacks: measurement.zoneAttacks,
     battleCells: measurement.battleCells,
     attackEvents: measurement.attackEvents,
     aiAttackEvents: measurement.aiAttackEvents,
@@ -622,13 +611,15 @@ function collectResults(): BrowserBenchmarkResult {
       measurementSeconds: measurement.durationSeconds,
     },
     verdict: {
-      soldiersSustained: spriteStats.p5 >= MIN_VISIBLE_SOLDIER_SPRITES,
+      // Every half-second sample must meet the load target, not merely p5.
+      soldiersSustained: spriteStats.min >= MIN_VISIBLE_SOLDIER_SPRITES,
       // Strict brief target: no tolerance is applied to any verdict.
       fpsTargetMet: frameStats.fps >= TARGET_FPS,
       p95TargetMet: frameStats.p95Ms <= TARGET_P95_FRAME_MS,
       noGrowingBacklog: hasStableBacklog(slope, measurementResult.maxTickLag, measurementResult.finalTickLag),
       matchStayedAlive: !measurementResult.matchEndedDuringMeasurement && !measurementResult.humanEliminated,
       battlesInMultipleLocations: battleCellsWithBattles.length >= 2,
+      battlesInEachDesignedZone: designedZonesWithBattles.length === BENCHMARK_ZONES.length,
       aiActive: measurement.aiAttackEvents > 0 && aiActivity.some((activity) => activity.companiesTrainedDelta > 0),
     },
   };

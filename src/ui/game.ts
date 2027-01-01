@@ -128,6 +128,8 @@ export class GameSession {
   private selectionSummaryHtml = '';
   private sidebarDirty = true;
   private lastDigit = { digit: 0, time: 0 };
+  private modalReturnFocus?: HTMLElement;
+  private modalKind?: 'pause' | 'elimination' | 'results';
 
   constructor(root: HTMLElement, config: SkirmishConfig, map: SimulationMap, registry: RulesRegistry, callbacks: GameSessionCallbacks) {
     this.root = root;
@@ -343,7 +345,10 @@ export class GameSession {
     const queue = player.buildQueue.length > 0 ? `<div class="sidebar-section-title"><h2>Shared Build Queue</h2><small>${player.buildQueue.length}</small></div><div class="queue-list">${player.buildQueue.map((order) => {
       const rules = this.registry.getBuilding(order.buildingTypeId);
       const progress = order.totalTicks > 0 ? (1 - order.remainingTicks / order.totalTicks) * 100 : 100;
-      return `<div class="queue-item"><span>${escapeHtml(rules?.name ?? order.buildingTypeId)}</span><span>${order.status === 'awaitingPlacement' ? `<button data-action="place" data-order="${order.id}">Place</button>` : `<button data-action="cancel-build" data-order="${order.id}">Cancel</button>`}</span><div class="mini-progress"><span style="width:${progress}%"></span></div></div>`;
+      const actions = order.status === 'awaitingPlacement'
+        ? `<button data-action="place" data-order="${order.id}">Place</button><button data-action="cancel-build" data-order="${order.id}">Cancel</button>`
+        : `<button data-action="cancel-build" data-order="${order.id}">Cancel</button>`;
+      return `<div class="queue-item"><span>${escapeHtml(rules?.name ?? order.buildingTypeId)}</span><span class="queue-actions">${actions}</span><div class="mini-progress"><span style="width:${progress}%"></span></div></div>`;
     }).join('')}</div>` : '';
     const buildings = this.registry.buildingsForFaction(player.faction).filter((building) => !['keep', 'wall', 'gate'].includes(building.role));
     const passages = this.registry.buildingsForFaction(player.faction).filter((building) => building.role === 'wall' || building.role === 'gate');
@@ -709,6 +714,23 @@ export class GameSession {
 
   private onKeyDown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement;
+    if (event.key === 'Tab' && !this.modal.classList.contains('hidden')) {
+      this.trapModalFocus(event);
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (this.mode !== 'none') {
+        this.cancelModes();
+        return;
+      }
+      if (!this.modal.classList.contains('hidden')) {
+        if (this.modalKind === 'pause') this.togglePause();
+        return;
+      }
+      this.togglePause();
+      return;
+    }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
     if (event.key.startsWith('Arrow')) {
       this.pressedKeys.add(event.key);
@@ -727,11 +749,6 @@ export class GameSession {
       this.recallGroup(digit, center);
       this.lastDigit = { digit, time: now };
       event.preventDefault();
-      return;
-    }
-    if (event.key === 'Escape') {
-      if (this.mode !== 'none') this.cancelModes();
-      else this.togglePause();
       return;
     }
     if (this.paused || this.spectating) return;
@@ -943,21 +960,67 @@ export class GameSession {
     else this.closeModal();
   }
 
-  private showPause(): void {
+  private openModal(content: string, kind: NonNullable<GameSession['modalKind']>, label: string): void {
+    if (this.modal.classList.contains('hidden')) {
+      const active = document.activeElement;
+      this.modalReturnFocus = active instanceof HTMLElement && active !== document.body && this.root.contains(active)
+        ? active
+        : this.root.querySelector<HTMLElement>('#pause-button') ?? undefined;
+    }
+    this.modalKind = kind;
+    this.modal.innerHTML = content;
+    this.modal.setAttribute('role', 'dialog');
+    this.modal.setAttribute('aria-modal', 'true');
+    this.modal.setAttribute('aria-label', label);
+    this.modal.setAttribute('tabindex', '-1');
+    for (const sibling of Array.from(this.modal.parentElement?.children ?? [])) {
+      if (sibling !== this.modal && sibling instanceof HTMLElement) sibling.inert = true;
+    }
     this.modal.classList.remove('hidden');
-    this.modal.innerHTML = `<div class="dialog-panel"><h2>Paused</h2><p>The simulation is stopped. No match time passes while this menu is open.</p>
+    const target = this.modal.querySelector<HTMLElement>('[data-autofocus]')
+      ?? this.modal.querySelector<HTMLElement>('button, input, select, [tabindex="0"]')
+      ?? this.modal;
+    target.focus({ preventScroll: true });
+  }
+
+  private trapModalFocus(event: KeyboardEvent): void {
+    const focusable = Array.from(this.modal.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]',
+    )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      this.modal.focus();
+      return;
+    }
+    const activeIndex = focusable.indexOf(document.activeElement as HTMLElement);
+    if (activeIndex < 0) {
+      event.preventDefault();
+      (event.shiftKey ? focusable[focusable.length - 1] : focusable[0]).focus();
+    } else if (event.shiftKey && activeIndex === 0) {
+      event.preventDefault();
+      focusable[focusable.length - 1].focus();
+    } else if (!event.shiftKey && activeIndex === focusable.length - 1) {
+      event.preventDefault();
+      focusable[0].focus();
+    }
+  }
+
+  private showPause(): void {
+    this.openModal(`<div class="dialog-panel"><h2>Paused</h2><p>The simulation is stopped. No match time passes while this menu is open.</p>
       <div class="settings-row"><label for="pause-volume">Volume</label><input id="pause-volume" data-setting="volume" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></div>
       <div class="settings-row"><label for="reduce-motion">Reduce screen shake</label><input id="reduce-motion" data-setting="reduceMotion" type="checkbox" ${this.settings.reduceMotion ? 'checked' : ''}></div>
       <div class="settings-row"><label for="render-resolution">Render resolution</label><select id="render-resolution" data-setting="resolution">${[0.75, 1, 1.25, 1.5].map((value) => `<option value="${value}" ${value === this.settings.resolution ? 'selected' : ''}>${value}×</option>`).join('')}</select></div>
-      <div class="button-row"><button class="primary-button" data-modal="resume">Resume</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`;
+      <div class="button-row"><button class="primary-button" data-modal="resume" data-autofocus>Resume</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`, 'pause', 'Paused');
   }
 
   private showElimination(): void {
     this.eliminationShown = true;
     this.paused = true;
     const allies = this.simulation.state.players.filter((player) => player.team === this.simulation.state.players[this.humanId].team && player.id !== this.humanId && !player.eliminated);
-    this.modal.classList.remove('hidden');
-    this.modal.innerHTML = `<div class="dialog-panel"><h2>Your Keep Has Fallen</h2><p>Your production and troops are removed. Your team can still win through its remaining allies.</p><div class="button-row">${allies.length > 0 ? '<button class="primary-button" data-modal="spectate">Spectate Allies</button>' : ''}<button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`;
+    const actions = allies.length > 0
+      ? '<button class="primary-button" data-modal="spectate" data-autofocus>Spectate Allies</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button>'
+      : '<button class="secondary-button" data-modal="exit" data-autofocus>Back to Skirmish</button>';
+    this.openModal(`<div class="dialog-panel"><h2>Your Keep Has Fallen</h2><p>Your production and troops are removed. Your team can still win through its remaining allies.</p><div class="button-row">${actions}</div></div>`, 'elimination', 'Your Keep Has Fallen');
   }
 
   private showResults(): void {
@@ -968,15 +1031,25 @@ export class GameSession {
     const human = summary.players.find((player) => player.playerId === this.humanId)!;
     const won = summary.winningTeam !== 'draw' && summary.winningTeam === this.simulation.state.players[this.humanId].team;
     const title = summary.winningTeam === 'draw' ? 'Draw' : won ? 'Victory' : 'Defeat';
-    this.modal.classList.remove('hidden');
-    this.modal.innerHTML = `<div class="dialog-panel"><div class="title-kicker">Conquest Result</div><h2>${title}</h2><p>${summary.winningTeam === 'draw' ? 'All remaining teams fell in the same simulation tick.' : `Team ${Number(summary.winningTeam) + 1} destroyed every opposing Keep.`}</p>
+    this.openModal(`<div class="dialog-panel"><div class="title-kicker">Conquest Result</div><h2>${title}</h2><p>${summary.winningTeam === 'draw' ? 'All remaining teams fell in the same simulation tick.' : `Team ${Number(summary.winningTeam) + 1} destroyed every opposing Keep.`}</p>
       <div class="result-stats"><div class="result-stat"><small>Match duration</small><strong>${formatTime(summary.tick, this.registry.balance.ticksPerSecond)}</strong></div><div class="result-stat"><small>Gold mined</small><strong>${formatGold(human.stats.goldMined)}</strong></div><div class="result-stat"><small>Companies trained / lost</small><strong>${human.stats.companiesTrained} / ${human.stats.companiesLost}</strong></div><div class="result-stat"><small>Buildings destroyed / lost</small><strong>${human.stats.buildingsDestroyed} / ${human.stats.buildingsLost}</strong></div></div>
-      <div class="button-row"><button class="primary-button" data-modal="rematch">Rematch</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`;
+      <div class="button-row"><button class="primary-button" data-modal="rematch" data-autofocus>Rematch</button><button class="secondary-button" data-modal="exit">Back to Skirmish</button></div></div>`, 'results', title);
   }
 
   private closeModal(): void {
     this.modal.classList.add('hidden');
     this.modal.innerHTML = '';
+    this.modal.removeAttribute('role');
+    this.modal.removeAttribute('aria-modal');
+    this.modal.removeAttribute('aria-label');
+    this.modal.removeAttribute('tabindex');
+    for (const sibling of Array.from(this.modal.parentElement?.children ?? [])) {
+      if (sibling !== this.modal && sibling instanceof HTMLElement) sibling.inert = false;
+    }
+    const returnFocus = this.modalReturnFocus;
+    this.modalReturnFocus = undefined;
+    this.modalKind = undefined;
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
   }
 
   private onModalClick(event: MouseEvent): void {

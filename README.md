@@ -177,7 +177,7 @@ tests/
 scripts/        deploy.sh / rollback.sh, headless-smoke.ts, benchmark-browser.ts,
                 test-browsers-nixos.sh.
 docs/           deployment.md, balance.md, controls.md, verification.md,
-                benchmark-results.md + recorded JSON evidence.
+                benchmark-results.md + benchmark/menu-performance JSON evidence.
 ```
 
 The client is built with Vite + TypeScript; the server is compiled separately with
@@ -194,13 +194,14 @@ dependencies** (PixiJS is the only client runtime dependency).
   in both Chromium and Firefox on Ubuntu.
 - The Large benchmark and its exact recorded conditions are in
   **[docs/benchmark-results.md](docs/benchmark-results.md)**. The 160×160 scenario
-  uses eight active slots, real AI and actual per-member sprites. Its 28 extra
-  companies and four Houses per player are explicit setup grants, with an initial
-  reserve stance; this is a render load fixture, not a natural-economy or balance
-  claim. The current headed run measured **1,101 minimum sprites**, **16.8 ms
-  p95**, stable backlog and active AI; strict average FPS **missed at 59.9307**.
-  Full conditions and extended attrition are recorded without rounding a miss
-  into a pass.
+  uses eight active slots, real AI, two western-pass battle zones and actual
+  per-member sprites. Its 28 extra normal spear companies and four Houses per
+  player are explicit setup grants, with an initial reserve stance; this is a
+  render load fixture, not a natural-economy or balance claim. The current headed
+  run measured **945 minimum sprites**, **998.9 p5**, **16.8 ms p95**, stable
+  backlog and active AI in both zones. Strict sustained sprites and average FPS
+  **missed at 59.91596**; 226/240 samples did reach 1,000. Headless and extended
+  attrition are recorded without rounding either miss into a pass.
 
 ## Assets and license
 
@@ -221,8 +222,9 @@ dependencies** (PixiJS is the only client runtime dependency).
 - **Sessions are in-memory** on the game server; a restart signs all players out.
 - **Benchmark scope.** The Large scenario uses deliberate setup grants and an
   initial reserve stance. Software WebGL is not comparable to a hardware GPU.
-  The strict 60 FPS average was missed at **59.9307 FPS**; extended attrition
-  after the measured window is also documented in the report.
+  The strict 60 FPS average was missed at **59.91596 FPS**, and sustained sprites
+  missed at **min 945 / p5 998.9**; extended attrition after the measured window
+  is also documented in the report.
 - **Building selling is not implemented** — the data model has an `isSellable` flag,
   but no sell command exists in the simulation or UI.
 - Balance targets (15–25 minute Normal matches) are design targets, not enforced

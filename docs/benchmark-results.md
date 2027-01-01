@@ -1,15 +1,15 @@
 # Large benchmark results — Beasts & Banners
 
 Entry point: `npm run benchmark` (`tsx src/benchmark/run.ts`). All verdicts are
-**strict**; no FPS tolerance or sprite-count relaxation is applied. The complete
-report for the run documented here is saved in
-[`benchmark-headed-result.json`](benchmark-headed-result.json), SHA-256
-`3acfd4fe297785a154d6c20b713c6b0e669eb97ace1ad0e66f81c3515dec9523`.
+**strict**; no FPS tolerance, zoom reduction, sprite merging or off-screen-margin
+counting is applied. The complete report for the main-working-tree run documented
+here is saved in [`benchmark-headed-result.json`](benchmark-headed-result.json),
+SHA-256 `8498bb712b703908c1215c4c84c6af4889e0c5414e0b40a97e1d5c550d17a1d7`.
 
-> **Result in one line:** sprites, p95 frame time, backlog, AI, battle locations and
-> match survival passed. Average FPS was **59.9307**, so the strict 60 FPS target
-> **missed**. The display is vsync-capped at 60 Hz; that context does not turn the
-> measured miss into a pass.
+> **Result in one line:** p95 frame time, backlog, real AI, both designed battle
+> zones and match survival passed. Average FPS was **59.91596** and the sustained
+> sprite requirement **missed** (**min 945**, **p5 998.9**). These are explicit
+> misses, not passes rounded up by the display's 60 Hz vsync cap.
 
 ## Scenario (deliberate load fixture, not a natural-economy claim)
 
@@ -21,51 +21,54 @@ report for the run documented here is saved in
   and **28 additional real ten-member companies** at tick 0. The Houses are free
   and instant setup fixtures, not paid or queued construction. Population
   accounting is real: 28 extra companies + initial company + scout = **30/30
-  places**. This creates **224 extra companies / 2,240 central soldiers**, plus
-  80 soldiers in the initial base companies (2,320 total).
+  places**. This creates **224 extra companies / 2,240 soldiers in the two pass
+  zones**, plus 80 soldiers in the initial base companies (2,320 total).
+- **Composition:** the extra companies are each faction's normal spear company:
+  Royal Pikemen, Hook Spears and Thorn Wardens. This is a scenario composition
+  choice, not a stat, cooldown, damage or AI modification.
+- **Battle zones:** North Pass `(60,72)` and South Pass `(60,87)`, on the two
+  entrances of the western pass. Each side has two players and 56 companies:
+  12 in two front columns and 44 in two broad reserve rows. All 224 formation
+  positions are unique, passable and outside gold veins. The real rock walls
+  channel movement and sight through the passes.
 - **Reserve stance:** companies begin with Hold Position orders issued through
   the public command API. Normal Hard AI and the human director can replace those
-  orders with their ordinary attack groups. This symmetric setup prevents every
-  reserve from suiciding into first contact; it does not change AI stats, income,
-  vision, production or combat.
-- **Battle zones:** West Pass `(66,80)` and East Pass `(94,80)`, each with two
-  players and 56 companies per side in an 8×7 formation. Opposing front lines
-  start four tiles apart. Shared team vision covers both zones.
-- **Director:** uses the same `simulation.issue` command pipeline as the UI for
-  construction, production, rotating Attack Move waypoints, Keep defense and
-  wounded retreats. Attack and retreat groups are capped at seven companies; the
-  recorded largest retreat group was four.
-- No sprite counter is incremented directly, no sprites are hidden or merged, no
-  off-screen margin sprites are used to pass, and zoom remains **1**. This is a
-  render load scenario, not evidence for normal match economy or 15–25 minute
-  balance.
+  orders with ordinary attack groups. No sprite counter is incremented directly,
+  no sprites are hidden or merged, and no unit stats or AI rules are changed.
+- **Director:** uses the same `simulation.issue` pipeline as the UI for construction,
+  production, rotating seven-company Attack Move groups, Keep defense and wounded
+  retreats. Waypoints cross both passes and change routes inside the measured view.
+- **Camera:** fixed at **`(60,80)`**, normal **zoom 1**, viewport **1628×874**.
+  Warmup ends at fixed tick **2700**; it does not wait for a favorable sprite peak.
+  There is **no automatic recentering** during measurement. Best-camera values in
+  the JSON are diagnostic metadata only.
+
+This is a render/load scenario, not evidence for normal match economy or 15–25
+minute balance.
 
 ## Measurement methodology
 
 - **Warmup:** the real `GameSession` is paused, populated and fast-forwarded with
-  the director. Warmup ends at the first sample with `tick >= 2700` and at least
-  1,150 on-screen member sprites (fallback: 9,000 ticks). This run ended at
-  **tick 2700 with 1,688 sprites**, in **10.0969 s** wall time. The 1,150 warmup
-  margin is separate from the hard 1,000 measurement target.
+  the director to exactly tick **2700** in **9.9107 s** wall time. The fixed-camera
+  count at that point was **1,374** member sprites.
 - **Measurement:** 120 seconds of real animation frames with the game's own rAF
   loop and **40 trusted Playwright inputs** about every three seconds. Selection
-  uses a rendered-member hit search. Advertised move orders verify a non-enemy
-  destination; Attack Move, Stop/Hold and control-group actions are unchanged.
-  Two selection fallbacks that did not find a direct member hit are explicitly
-  preserved in the JSON input log rather than hidden.
+  uses a rendered-member hit search. Four selections explicitly recorded that no
+  direct member hit was found; those fallbacks remain in the JSON input log.
 - **Sprite counting:** current company members at their actual formation offsets,
-  strictly inside the 1628×874 viewport. Culled companies, single-model units,
-  sword/cart effects and the renderer's 120 px off-screen margin do not count as
-  soldiers. Walking bob and attack-flash sub-pixel movement are not used to
-  inflate totals. Projection self-check against the renderer recorded **0 px**
-  difference.
-- **Camera:** normal zoom, initially centered on `(80,80)` at the densest battle.
-  **No recentering occurred** during this measurement.
+  strictly inside the viewport. Culled companies, single-model units, sword/cart
+  effects and the renderer's 120 px off-screen margin do not count as soldiers.
+  Walking bob and attack-flash sub-pixel movement are not used to inflate totals.
+  Projection self-check against the renderer recorded **0 px** difference.
+- **Sustained sprite verdict:** every half-second sample must contain at least
+  **1,000** actual visible member sprites. The minimum is therefore decisive;
+  p5 is also reported and is not used to hide dips.
+- **Designed-zone verdict:** each zone needs at least **100 real attacks** during
+  the measurement. An attack counts once for a zone when either endpoint is within
+  seven tiles of its center. The two radii do not overlap. The independent
+  fine-grained check also requires at least two 16×16 cells with battles.
 - **Backlog:** tick lag against wall-clock expectation at 20 ticks/s. Stability
   requires slope ≤0.05 ticks/s and max/final lag ≤5 ticks.
-- **Sprite verdict:** the harness requires p5 ≥1,000. This run also kept the
-  absolute minimum above 1,000, so the result does not depend on that percentile
-  choice.
 
 ## Recorded browser run (headed Chromium, hardware GPU)
 
@@ -76,60 +79,73 @@ report for the run documented here is saved in
 | GPU (WebGL) | ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL ES 3.2) |
 | Window / viewport | 1920×1080 window, 1628×874 `#game-viewport` |
 | DPR / render resolution / zoom | ~1.0 / 1 / **1 (normal zoom)** |
-| Warmup | tick 2700, 1,688 ≥ 1,150; 10.0969 s wall |
-| Measurement | ticks 2700 → 5115, 120.0219 s; match still `playing` |
+| Warmup | fixed tick 2700, 1,374 sprites; 9.9107 s wall |
+| Measurement | ticks 2700 → 5114, 120.0181 s; match still `playing` |
+| Camera recenters | **0** |
 
 | Metric | Target | Measured | Verdict |
 | --- | --- | --- | --- |
-| Average FPS | 60 strict | **7,193 frames / 120.0219 s = 59.9307 FPS** | **MISS** |
-| Frame time | p95 ≤33 ms | **16.8 ms** (mean 16.6839, p50 16.7, p99 16.8, max 66.6; 5 frames >33 ms) | **PASS** |
-| On-screen member sprites | p5 ≥1,000 | **min 1,101, p5 1,109.9, mean 1,423.69, max 1,688; 240/240 samples ≥1,000** | **PASS** |
-| Backlog stability | no growing backlog | max lag **0.768**, final **0.444**, slope **0.003416 ticks/s** | **PASS** |
-| Multiple battle locations | ≥2 | **3,707 attacks in 10 cells**; corridor 3,689 / NE 18 | **PASS** |
-| Real active AI | yes | **3,116 AI attacks**; all 7 AI slots attacked (268–832 each); 9 companies trained across 2 slots during measurement | **PASS** |
-| Match stayed alive | yes | status `playing`, human not eliminated, **0 page errors** | **PASS** |
+| Average FPS | 60 strict | **7,191 frames / 120.0181 s = 59.91596 FPS** | **MISS** |
+| Frame time | p95 ≤33 ms | **16.8 ms** (mean 16.6887, p50 16.7, p99 16.8, max 66.7; 7 frames >33 ms) | **PASS** |
+| Sustained on-screen member sprites | every sample ≥1,000 | **min 945**, p5 998.9, mean 1,185.34, max 1,387; **226/240 samples ≥1,000** | **MISS** |
+| Previous p5 sprite metric | p5 ≥1,000 | **998.9** | **MISS** |
+| Backlog stability | no growing backlog | max lag **0.92**, final **−0.048**, slope **−0.001533 ticks/s** | **PASS** |
+| Multiple battle locations | ≥2 active cells | **5 cells** with at least 10 attacks | **PASS** |
+| Every designed zone | ≥100 attacks per zone | **North 2,688; South 1,135** | **PASS** |
+| Real active AI | attacks and production | **4,541 AI attacks**; all 7 AI slots attacked; 4 companies trained across 3 slots during measurement | **PASS** |
+| Match stayed alive | playing, human not eliminated | status `playing`, human not eliminated, **0 page errors** | **PASS** |
 
-Additional director evidence for the measurement window: **114 orders, 0
-rejected**, 2 buildings enqueued and placed, 5 units trained, 188 wounded
-retreats, largest retreat group 4. No camera recenters occurred.
+There were **5,960 attack events** in total. The director's cumulative stats at
+the end of warmup plus measurement were 115 orders, 0 rejected, 2 buildings
+enqueued and placed, 5 units trained and 462 wounded retreats; these cumulative
+values are not presented as measurement-window-only deltas.
+
+### Browser/headless difference is not hidden
+
+The headless run without trusted browser input recorded 1,010 fixed-camera
+sprites at tick 5100 (1,216 total soldiers, 1,066 in team view). The browser run
+recorded 945 at tick 5096 (1,225 total soldiers, 995 in team view). Thus the
+browser had **more total soldiers but fewer visible soldiers** at the low point:
+real input changed positions and fog visibility. Headless sustainability alone
+is not claimed as browser proof.
 
 ## Headless verification (Node, same scenario code)
 
-`npm run benchmark -- --headed --out /tmp/beasts-benchmark-final.json` also ran
-the headless phase:
-
 - **Determinism:** two identical 1,200-tick runs produced identical hashes,
-  final hash **2492585536**. Same-environment determinism is proven;
-  cross-environment floating-point determinism is not claimed. Browser warmup
-  reproduced the headless tick-2700 / 1,688-sprite state.
+  final hash **2515814349**. Same-environment determinism is proven;
+  cross-environment floating-point determinism is not claimed.
 - **9,000-tick run:** status `playing`; maximum fixed-camera and best-scanned
-  camera count was **2,043** on-screen member sprites.
-- **Battles:** 13,925 attack events, **11,550 by AI**, in corridor / SW / SE / NE
-  regions and many distinct cells.
-- **AI activity:** every AI slot constructed buildings (4–8 each) and mined
-  1,500–2,475 gold; 24 companies were trained across five AI slots.
-- **Director:** 203 orders, 0 rejected, 5 units trained, 458 retreats, largest
-  retreat group 4.
+  camera count was **2,123** on-screen member sprites.
+- **Measurement window:** minimum fixed-camera count **1,010** at tick 5100.
+- **Battles:** 21,367 attack events, **16,634 by AI**; designed-zone totals were
+  **9,077 North** and **5,935 South** over the full run.
+- **AI activity:** every AI slot constructed buildings and mined gold; companies
+  were trained across five AI slots by the end of the long run.
 
-### Extended attrition is not hidden
+### Extended attrition is explicit
 
-The required browser window ends at tick 5115. Headless fixed-camera counts then
-continue to decline: **1,130 at tick 5100**, **1,020 at 6000**, **999 at 6300**,
-and **696 at 9000** (best scanned camera 706 at 9000). This longer decline is a
-known scenario limitation, not covered up by the two-minute result. Browser and
-headless late counts are not expected to be identical because only the browser
-run injects the 40 trusted user inputs.
+The required browser window ends around tick 5114. Headless fixed-camera counts
+then continue to decline: **721 at tick 6000**, **738 at tick 7500**, and **654 at
+tick 9000** (904 total soldiers and 674 in team view at 9000). Movement and fog
+make the curve non-monotonic. This longer decline is a known scenario limitation,
+not covered up by the two-minute result.
 
 ## Verdict summary (strict)
 
-| Brief target | Result |
+| Brief / harness target | Result |
 | --- | --- |
-| ≥1,000 visible soldier sprites simultaneously | **PASS** — min 1,101; p5 1,109.9; 100% of samples |
+| At least 1,000 visible member sprites simultaneously | **Met in 226/240 samples**; max 1,387 |
+| Sustained ≥1,000 in every measurement sample | **MISS** — min 945; 14 samples below |
+| p5 ≥1,000 | **MISS** — 998.9 |
 | p95 frame time ≤33 ms | **PASS** — 16.8 ms |
-| 60 FPS average | **MISS** — 59.9307 FPS, strict |
-| No growing simulation backlog | **PASS** — slope 0.003416; max 0.768, final 0.444 |
-| Real active AI, 8 slots, multiple battles, changing routes, normal zoom, trusted input | **PASS** |
-| Reproducible | **PASS** — identical headless hashes; browser warmup matched headless |
+| 60 FPS average | **MISS** — 59.91596 FPS |
+| No growing simulation backlog | **PASS** |
+| Real active AI, 8 slots, both designed zones, changing routes, normal zoom, trusted input | **PASS** |
+| Reproducible | **PASS** — identical headless hashes |
+
+A separate asymmetric 6/12-front variant was also browser-tested during scenario
+investigation and rejected (**min 933**). It is not part of the main working tree
+or this report's measured scenario.
 
 ## Reproduce
 
@@ -154,18 +170,18 @@ nix-shell -p nodejs_22 chromium --run \
   on changes and aborts the in-page measurement.
 - `--strict` exits 2 when any strict verdict misses. Default exit is 0 when the
   benchmark completed, 1 on infrastructure failure. This report was produced
-  without `--strict` so the complete JSON could be inspected; the FPS miss is
-  nevertheless recorded as a miss.
+  without `--strict` so the complete JSON could be inspected; both misses are
+  nevertheless recorded as misses.
 
 ## Files
 
-- `src/benchmark/scenario.ts` — config, zones, setup grants, reserve stance and director.
+- `src/benchmark/scenario.ts` — config, western-pass zones, setup grants, formation and director.
 - `src/benchmark/metrics.ts` — projection, per-member counting, backlog, regions and hashes.
-- `src/benchmark/headless.ts` — headless run and determinism verification.
-- `src/benchmark/browser-entry.ts` — in-page measurement and trusted-input geometry.
+- `src/benchmark/headless.ts` — headless run, fixed measurement window and determinism.
+- `src/benchmark/browser-entry.ts` — fixed-camera in-page measurement and trusted-input geometry.
 - `src/benchmark/browser-runner.ts` — Playwright/Chromium Node runner.
 - `src/benchmark/run.ts` — `npm run benchmark` entry point.
-- `src/benchmark/types.ts` — shared result types.
-- `tests/unit/benchmark.test.ts` — config, population, determinism, director,
-  metrics, retreat bound and long-headless tests.
+- `src/benchmark/types.ts` — shared result types, including per-zone attacks.
+- `tests/unit/benchmark.test.ts` — config, unique/passable formation, population,
+  determinism, director, metrics, per-zone battles and sustained headless checks.
 - `docs/benchmark-headed-result.json` — complete recorded browser and headless evidence.

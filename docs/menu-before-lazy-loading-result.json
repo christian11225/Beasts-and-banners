@@ -1,0 +1,87 @@
+{
+  "measuredAt": "2027-01-01T16:36:46.094Z",
+  "runs": [
+    {
+      "menuReadyMs": 79.20000000298023,
+      "domContentLoadedMs": 79.20000000298023,
+      "loadEventMs": 80,
+      "scriptTransferBytes": 151527,
+      "scriptDecodedBytes": 514198,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-CznRrFOd.js",
+          "transferSize": 151527,
+          "decodedBodySize": 514198,
+          "duration": 31.400000005960464
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 65.8999999910593,
+      "domContentLoadedMs": 66,
+      "loadEventMs": 66.69999998807907,
+      "scriptTransferBytes": 151527,
+      "scriptDecodedBytes": 514198,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-CznRrFOd.js",
+          "transferSize": 151527,
+          "decodedBodySize": 514198,
+          "duration": 25.399999991059303
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 73.79999999701977,
+      "domContentLoadedMs": 73.90000000596046,
+      "loadEventMs": 74.70000000298023,
+      "scriptTransferBytes": 151527,
+      "scriptDecodedBytes": 514198,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-CznRrFOd.js",
+          "transferSize": 151527,
+          "decodedBodySize": 514198,
+          "duration": 29.899999991059303
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 67.79999999701977,
+      "domContentLoadedMs": 68,
+      "loadEventMs": 68.59999999403954,
+      "scriptTransferBytes": 151527,
+      "scriptDecodedBytes": 514198,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-CznRrFOd.js",
+          "transferSize": 151527,
+          "decodedBodySize": 514198,
+          "duration": 25.099999994039536
+        }
+      ]
+    },
+    {
+      "menuReadyMs": 70.5,
+      "domContentLoadedMs": 70.5,
+      "loadEventMs": 71.1000000089407,
+      "scriptTransferBytes": 151527,
+      "scriptDecodedBytes": 514198,
+      "scripts": [
+        {
+          "name": "http://127.0.0.1:4173/assets/index-CznRrFOd.js",
+          "transferSize": 151527,
+          "decodedBodySize": 514198,
+          "duration": 27.799999997019768
+        }
+      ]
+    }
+  ],
+  "median": {
+    "menuReadyMs": 70.5,
+    "domContentLoadedMs": 70.5,
+    "loadEventMs": 71.1000000089407,
+    "scriptTransferBytes": 151527,
+    "scriptDecodedBytes": 514198
+  }
+}
