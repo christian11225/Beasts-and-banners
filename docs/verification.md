@@ -114,9 +114,10 @@ The following were run locally on Node **22.24.0**:
 
 ## Production deployment verification — earlier release
 
-**The AI, fog and animation changes in the current working tree have only been
-verified locally and have not been pushed or deployed.** The evidence below
-applies to the earlier `fb4f6e6` production release, not to these new changes.
+The AI, fog and animation changes were verified locally and published on GitHub in
+commit `4e85eba99e8fa27a8354a7fe8ab3c162853f171e`; CI run `53136599025` passed.
+**They have not been deployed.** The evidence below applies to the earlier
+`fb4f6e6` production release, not to these new changes.
 
 That release was installed on a **new separate unprivileged Debian LXC** and run
 as a dedicated non-root systemd user. The production env file is `0600 root:root`.
