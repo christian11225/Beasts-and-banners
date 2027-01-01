@@ -1,5 +1,6 @@
 import { updateAi } from './ai';
 import { resetCombatBudget, updateCombat } from './combat';
+import { releasePendingRefunds } from './progression';
 import { issueCommand } from './commands';
 import {
   updateBuildQueue,
@@ -65,6 +66,7 @@ export class Simulation {
     applyLocalSeparation(state);
     updateCombat(state, this.registry);
     updateRepairs(state, this.registry);
+    for (const player of state.players) releasePendingRefunds(state, this.registry, player.id);
     recomputeVisibility(state, this.registry);
     checkMatchEnd(state);
     state.tick += 1;

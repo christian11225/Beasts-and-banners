@@ -50,7 +50,9 @@ function addProduction(simulation: ReturnType<typeof simulationFor>): void {
   createBuilding(state, registry, 1, 'barracks', { x: 9, y: 11 });
   createBuilding(state, registry, 1, 'gold-yard', { x: 9, y: 13 });
   spawnUnit(state, registry, 1, 'gold-cart', { x: 12, y: 10 }, false);
-  aiPlayer(state).gold = 10_000;
+  // Keep the fixture within the finite liquid capacity; these tests need
+  // enough gold for production, not an invalid overfilled treasury.
+  aiPlayer(state).gold = 1500;
 }
 
 function militaryUnits(simulation: ReturnType<typeof simulationFor>): UnitEntity[] {
@@ -104,6 +106,9 @@ describe('AI pacing and defensive Easy behavior', () => {
   it('counts reserved production against the Normal AI population cap', () => {
     const simulation = simulationFor('normal');
     addProduction(simulation);
+    // The real base cap is 10; add active Houses for this AI-cap reservation
+    // fixture instead of weakening the production cap check.
+    createBuilding(simulation.state, simulation.registry, 1, 'bone-hut', { x: 12, y: 12 });
     addArmy(simulation, AI_BALANCE.populationCap.normal - 1);
     simulation.state.tick = AI_BALANCE.initialProductionTicks.normal;
     const barracks = simulation.state.buildings.find((building) => (

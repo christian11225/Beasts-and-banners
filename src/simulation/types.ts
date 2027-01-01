@@ -51,6 +51,8 @@ export interface SkirmishConfig {
 export interface PlayerStats {
   goldMined: number;
   goldSpent: number;
+  goldRaided: number;
+  goldStolen: number;
   companiesTrained: number;
   companiesLost: number;
   unitsTrained: number;
@@ -103,6 +105,8 @@ export interface PlayerState {
   control: PlayerControl;
   difficulty: AiDifficulty;
   gold: number;
+  /** Canceled-order refunds waiting for physical gold capacity. */
+  pendingRefund: number;
   color: string;
   emblem: string;
   start: StartPosition;
@@ -190,6 +194,8 @@ export interface BuildingEntity {
   gateOpen?: boolean;
   gateOpenTicks?: number;
   repairActive?: boolean;
+  /** Portion of the owner's total gold currently registered in this storage building. */
+  storedGold: number;
   /** Set only on filtered views for explored enemy buildings outside current vision. */
   lastSeen?: boolean;
 }

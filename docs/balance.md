@@ -17,16 +17,44 @@ combined volley, not per visible member.
 | Simulation rate | 20 ticks/s | All tick values in game data use this rate. |
 | Starting gold | 700 | Per player. |
 | Starting forces | 1 basic company + 1 scout + 1 Keep | The Keep is the start building. |
-| Population cap | 20 | Fixed per player; Gold Carts cost 0 population. |
+| Army places | 10 base / 30 maximum | Each active House adds 5; Gold Carts cost 0. Used and reserved places are shown separately. |
 | Company size | 10 visible members | Regular infantry/ranged/cavalry orders field 10 members sharing one health pool. Scouts, siege, beasts and carts are single entities. |
-| Cancel refund | 100% not started / 75% in progress | Applies to production orders. |
+| Cancel refund | 100% not started / 75% in progress | Applies to build and production orders; see the conserved pending-refund rule below. |
 | Repair cost | 0.25 gold per HP | Identical for all factions; faction bonuses change speed only. |
 | Repair speed | 4 HP/tick base | Humans: 5 HP/tick on towers and gates (see factions). |
 | Gold Cart price | 100 gold | Replacement cart; the first cart is included with a Gold Yard. |
-| Gold Cart cargo | 150 gold/trip | 60 ticks harvesting + 30 ticks unloading per trip. |
+| Gold Cart cargo | 75 gold/trip | 100 ticks harvesting + 40 ticks unloading per trip. |
+| Liquid gold capacity | 1,500 | Spendable gold held directly by the player. |
+| Storage capacity | +1,500 per active storage building | Treasury / Spoils Hoard / Gold Vault; finite, raidable registered reserve. |
 | Build queue | 5 shared build orders | Reservations are checked across every queue. |
 | Production queue | 5 orders per building | |
 | Match length target | 15–25 minutes (Normal) | Design target only; no timer ends the match. |
+
+### Finite gold and conserved refunds
+
+`player.gold` is total spendable gold, including registered gold inside active
+storage. Income fills the 1,500 liquid pool first and then active storage. Spending
+uses liquid gold first and releases stored reserve only when needed. A cart whose
+unload cannot fit keeps its remaining cargo; it never deletes gold or overfills a
+vault. Building another storage building or spending gold opens space for the next
+unload.
+
+Active build/production orders reserve their possible refund against capacity.
+Cancellation still owes exactly 100% before start or 75% after start. If destruction
+removed the necessary capacity, only the amount that fits is paid immediately and
+the remainder is shown as **pending refund**. It is not spendable and is paid
+automatically exactly once when space becomes available. Non-storage orders are
+blocked while refund debt is unbacked; storage remains buildable as the recovery
+path. Mining and raids cannot bypass the reserved capacity. Eliminating a player
+clears that player's gold, pending refunds and registered storage reserve.
+
+Scouts steal registered stored gold only: **Scout Rider 45**, **Wolf Scout 60** and
+**Glade Scout 40** per successful attack. A full raider does not drain the victim or
+consume an attack cooldown. Scouts can raid only storage that currently contains
+gold; an empty vault must be attacked by regular military units. Currently visible
+enemy storage shows its exact amount, while a last-seen storage marker shows `?`
+rather than leaking current contents. Destroying storage destroys its registered
+reserve.
 
 ## AI pacing and information (`AI_BALANCE` in `balance.ts`)
 
@@ -37,14 +65,14 @@ capped army can still contain cavalry, beasts and siege.
 
 | Setting | Easy | Normal | Hard |
 |---|---:|---:|---:|
-| Think interval | 90 ticks / 4.5 s | 45 ticks / 2.25 s | 25 ticks / 1.25 s |
-| First military production | 600 ticks / 30 s | 300 ticks / 15 s | 180 ticks / 9 s |
-| Production interval | 360 ticks / 18 s | 240 ticks / 12 s | 180 ticks / 9 s |
-| Military population cap | 6 | 12 | 16 |
+| Think interval | 90 ticks / 4.5 s | 35 ticks / 1.75 s | 25 ticks / 1.25 s |
+| First military production | 600 ticks / 30 s | 240 ticks / 12 s | 180 ticks / 9 s |
+| Production interval | 360 ticks / 18 s | 200 ticks / 10 s | 180 ticks / 9 s |
+| Military population cap | 6 | 14 | 16 |
 | Maximum queued military orders | 1 | 2 | 3 |
-| First attack window | 1,800 ticks / 90 s | 600 ticks / 30 s | 300 ticks / 15 s |
-| Attack interval | 1,800 ticks / 90 s | 720 ticks / 36 s | 480 ticks / 24 s |
-| Attack threshold / group size | 2 / 1 | 4 / 5 | 3 / 7 |
+| First attack window | 1,800 ticks / 90 s | 450 ticks / 22.5 s | 300 ticks / 15 s |
+| Attack interval | 1,800 ticks / 90 s | 600 ticks / 30 s | 480 ticks / 24 s |
+| Attack threshold / group size | 2 / 1 | 3 / 6 | 3 / 7 |
 
 Easy builds only basic infantry/ranged companies, uses a leashed defensive
 attack-move near its Keep, may build a light tower when threatened, does not
@@ -99,6 +127,7 @@ siege engines, war beasts and Gold Carts are single entities.
 | Scout Rider | Scout | Light | 70 | 5 s | 220 | 4.6 | 11 | 1 | 5 (melee) | 5.0 | 1.5 | Barracks |
 | Siege Ram | Siege ram | Heavy | 210 | 15 s | 600 | 1.3 | 6 | 1 | 60 (siege) | 30.0 | 1.5 | Siege Workshop |
 | Field Trebuchet | Siege artillery | Light | 320 | 21 s | 380 | 1.0 | 8 | 1 | 90 (siege) | 20.0 | 12 (min 4) | Siege Workshop |
+| Firepot Company | Splash ranged company | Light | 170 | 13 s | 650 | 1.5 | 7 | 1 | 22 (ranged) | 9.8 | 4.5 | Barracks |
 | Gold Cart | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Yard |
 
 ### The Ashvein Clans (orcs)
@@ -114,6 +143,7 @@ Training times include the 15% orc bonus where it applies.
 | Wolf Scout | Scout | Unarmored | 65 | 4.3 s | 180 | 4.8 | 11 | 1 | 4 (melee) | 4.4 | 1.5 | War Camp |
 | Stone Golem | Living siege beast | Heavy | 330 | 30 s | 2200 | 1.0 | 6 | 2 | 45 (siege) | 18.0 | 1.5 | Runeforge |
 | Ironjaw Ram | Siege ram | Heavy | 230 | 17 s | 750 | 1.4 | 6 | 1 | 80 (siege) | 44.4 | 1.5 | Scrapworks |
+| Marrow Ogre | Heavy melee beast | Heavy | 240 | 18 s | 1500 | 1.4 | 6 | 2 | 32 (melee) | 20.0 | 1.6 | Runeforge |
 | Spoils Cart | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Spoils Yard |
 
 ### The Thornveil Enclave (elves)
@@ -127,6 +157,7 @@ Training times include the 15% orc bonus where it applies.
 | Glade Scout | Scout | Unarmored | 75 | 5.5 s | 160 | 5.0 | 14.4 | 1 | 4 (melee) | 4.0 | 1.5 | Warden Hall |
 | War Elephant | War beast platform | Heavy | 350 | 32 s | 2600 | 1.5 | 7 | 2 | 30 (ranged) | 15.0 | 5 | Beast Grove |
 | Thorn Ballista | Siege artillery | Light | 260 | 19 s | 420 | 1.1 | 8 | 1 | 70 (piercing) | 17.5 | 9 | Thornwright Lodge |
+| Briar Colossus | Heavy guardian beast | Heavy | 310 | 24 s | 2000 | 0.9 | 7 | 2 | 38 (melee) | 16.9 | 1.8 | Beast Grove |
 | Gold Wain | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Exchange |
 
 Glade Scout sight shows the elven ×1.2 bonus (base 12). The three Gold Cart variants
@@ -143,6 +174,7 @@ have identical economy stats; only the name differs.
 | Scout Rider | 1.0 s | — | — | no | none (limited target list: light/ranged infantry, scouts, harvesters) |
 | Siege Ram | 2.0 s | — | — | no | walls ×1.5, gates ×2; **structures only** — cannot attack mobile units |
 | Field Trebuchet | 4.5 s | 2 s | 1.5 tiles | no | structures ×1.5, walls/gates ×1.25, beasts ×1.5, heavy infantry/cavalry ×1.25, siege ×1.25; light infantry ×0.75, scouts ×0.5; min range 4 |
+| Firepot Company | 2.25 s | — | 1.25 tiles | no | light infantry ×1.2, heavy infantry ×1.35, beasts ×1.25; structures ×0.35, walls/gates ×0.2; takes ×1.25 melee damage |
 | Axe Mob | 0.8 s | — | — | no | ranged ×1.25, scouts ×1.25 |
 | Hook Spears | 1.2 s | — | — | no | light cavalry ×2, heavy cavalry ×2, beasts ×2 |
 | Ash Slingers | 1.3 s | — | — | no | light infantry ×1.5, scouts ×1.5; heavy infantry/cavalry ×0.75, beasts ×0.75, structures ×0.5 |
@@ -150,6 +182,7 @@ have identical economy stats; only the name differs.
 | Wolf Scout | 0.9 s | — | — | no | none (limited target list) |
 | Stone Golem | 2.5 s | — | — | no | walls ×1.5, gates ×1.25, structures ×1.25, light infantry ×1.25 |
 | Ironjaw Ram | 1.8 s | — | — | no | gates ×2.5, walls ×1.25; **structures only** |
+| Marrow Ogre | 1.6 s | — | — | no | ranged infantry ×1.5, heavy infantry ×1.25, structures ×0.75; takes ×1.25 piercing and ×0.85 ranged damage |
 | Grove Blades | 0.75 s | — | — | no | ranged ×1.25, siege ×1.25, harvesters ×1.25 |
 | Thorn Wardens | 1.2 s | — | — | no | light cavalry ×2, heavy cavalry ×2, beasts ×2 |
 | Longbow Company | 1.4 s | — | — | no | heavy infantry ×1.5, spear infantry ×1.25; structures/walls/gates ×0.5 |
@@ -157,6 +190,11 @@ have identical economy stats; only the name differs.
 | Glade Scout | 1.0 s | — | — | no | none (limited target list) |
 | War Elephant | 2.0 s | — | — | **yes** | light infantry ×1.25, ranged ×1.25; structures/walls/gates ×0.5; cannot target heavy cavalry or other beasts |
 | Thorn Ballista | 4.0 s | 1.5 s | — | no | heavy infantry/cavalry ×1.5, beasts ×1.5, siege ×1.25, structures ×1.5, walls/gates ×1.25; light infantry ×0.6, scouts ×0.6, ranged ×0.85 |
+| Briar Colossus | 2.25 s | — | — | no | light/heavy cavalry ×1.5, siege ×1.25, structures ×0.8; takes ×1.2 piercing, ×0.75 ranged and ×0.9 melee damage |
+
+Scouts have limited normal target lists. Their storage raid amounts are 45 gold
+(Scout Rider), 60 (Wolf Scout) and 40 (Glade Scout) per successful attack; see the
+finite-gold rules above.
 
 ### Defender-specific damage modifiers
 
@@ -169,7 +207,7 @@ Applied on top of the central damage matrix:
 
 ## Buildings (`buildings.ts`)
 
-Ten shared roles, each with a faction-flavored variant with identical role behavior.
+Twelve shared roles, each with a faction-flavored variant with identical role behavior.
 All buildings have the `structure` armor class. Walls and gates are placed directly
 from the map outside the shared build queue.
 
@@ -180,7 +218,9 @@ from the map outside the shared build queue.
 | Basic production | Barracks | War Camp | Warden Hall | 180 | 12 s | 1000 | 7 | 2×2 | Main | — |
 | Heavy production | Royal Stables | Runeforge | Beast Grove | 300 | 18 s | 1400 | 7 | 3×2 | Basic prod. | — |
 | Siege production | Siege Workshop | Scrapworks | Thornwright Lodge | 320 | 20 s | 1100 | 7 | 3×2 | Basic prod. | — |
-| Expansion | Outpost | War Post | Watchpost | 160 | 9 s | 600 | 9 (10.8 elves) | 1×1 | Main | 10 |
+| Expansion | Base Camp | Raid Camp | Grove Camp | 180 | 10 s | 600 | 9 (10.8 elves) | 1×1 | Main | 12 |
+| Housing | House | Bone Hut | Grove Home | 100 | 9 s | 500 | 6 | 2×2 | Main | — |
+| Storage | Treasury | Spoils Hoard | Gold Vault | 225 | 15 s | 900 | 7 | 3×2 | Gold drop-off | — |
 | Light tower | Arrow Tower | Spike Tower | Thorn Tower | 150 | 10 s | 500 | 8 | 1×1 | Main | — |
 | Heavy tower | Bolt Tower | Heavy Bolt Tower | Greatbow Tower | 280 | 15 s | 800 | 10 | 1×1 | Siege prod. | — |
 | Wall | Stone Wall | Timber Wall | Living Wall | 20 | 2 s | 400 | 2 | 1×1 | Main | — |
@@ -190,9 +230,17 @@ from the map outside the shared build queue.
   it eliminates its owner. It cannot be sold, moved or rebuilt within the match.
 - A **Gold Yard** includes one free Gold Cart when it completes; replacement carts
   cost 100 gold and are trained at the yard.
+- **Housing** adds 5 army places while active, up to the central maximum of 30.
+  Destroying a House lowers the cap but does not delete existing units; new orders
+  are blocked until used plus reserved places fit again.
+- **Storage** adds 1,500 finite gold capacity while active. Storage is never
+  infinite: a full player must spend gold or construct another storage building.
+- **Base Camps / Raid Camps / Grove Camps** extend visible build range by 12 tiles
+  but must themselves be placed inside existing friendly build range. Allied vision
+  grants no building rights. Placement mode draws the actual range outline.
 - **Gates** open automatically for own and allied units; enemies must use an open
   gate, destroy it, or drive around.
-- Elven Watchpost sight includes the ×1.2 faction bonus (base 9).
+- Elven Grove Camp sight includes the ×1.2 faction bonus (base 9).
 
 ### Tower weapons
 
@@ -210,9 +258,9 @@ quadrant is written and mirrored). Gold veins are finite.
 
 | Map | Size | Slots | Symmetry | Total gold | Base vein per start | Contested veins (total) |
 |---|---|---|---|---|---|---|
-| Ember Crossing | Small, 64×64 | 2 | Vertical mirror | 36,000 | 8,000 | 4 × 5,000 (both bridgeheads) |
-| Hollowwood Basin | Medium, 96×96 | 4 | Vertical + horizontal mirror | 56,000 | 8,000 | 4 × 6,000 (center, around the pond) |
-| The Broken March | Large, 128×128 | 8 | Vertical + horizontal mirror | 96,000 | 8,000 | 8 × 4,000 (wall passes and corridor) |
+| Ember Crossing | Small, 96×96 | 2 | Vertical mirror | 10,800 | 2,400 | 4 × 1,500 (both bridgeheads) |
+| Hollowwood Basin | Medium, 128×128 | 4 | Vertical + horizontal mirror | 16,800 | 2,400 | 4 × 1,800 (center, around the pond) |
+| The Broken March | Large, 160×160 | 8 | Vertical + horizontal mirror | 32,000 | 2,400 | 8 × 1,600 (wall passes and corridor) |
 
 Terrain: grass (walkable, buildable), forest and rock (block movement and sight),
 water (blocks movement, not sight), bridge (walkable, not buildable).
@@ -224,7 +272,7 @@ the data (also shown in game tooltips):
 
 - **Spear companies** (Royal Pikemen, Hook Spears, Thorn Wardens) deal ×2 to cavalry
   and beasts — the hard counter to Iron Knights, Boar Riders, Stag Riders, Stone
-  Golems and War Elephants.
+  Golems, War Elephants, Marrow Ogres and Briar Colossi.
 - **Armor-piercing ranged** (Crossbow Company, Thorn Ballista, heavy towers) punishes
   heavy infantry and beasts; the Stone Golem instead resists normal ranged damage
   (×0.5) but takes extra piercing and siege damage.
@@ -235,5 +283,9 @@ the data (also shown in game tooltips):
   cannot fire while moving, and have blind spots (the trebuchet's minimum range).
 - **Light towers** support an army against light units but cannot stop heavy armor or
   siege alone; **heavy towers** require siege production and punish slow heavy targets.
+- **Firepot Companies** trade range and survivability for a small splash volley;
+  **Marrow Ogres** pressure ranged infantry in melee, while **Briar Colossi** anchor
+  against cavalry and siege. All three have explicit counters rather than hidden bonuses.
 - **Gold Carts** cost no population and harvest automatically, but raiders get ×1.5–1.75
-  against them — guard the gold road.
+  against them — guard the gold road. Scout raids against storage are capped by both
+  the vault's registered reserve and the raider's own free capacity.

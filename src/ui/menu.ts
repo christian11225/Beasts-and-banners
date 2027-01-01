@@ -268,7 +268,7 @@ function resizeRows(rows: SkirmishRow[], length: number): SkirmishRow[] {
 function mapCard(map: SimulationMap, selected: string): string {
   return `<button class="map-card ${map.id === selected ? 'selected' : ''}" data-map="${escapeHtml(map.id)}">
     <canvas class="map-preview" width="256" height="128" data-preview="${escapeHtml(map.id)}"></canvas>
-    <span class="map-card-copy"><strong>${escapeHtml(map.name)}</strong><small>${map.size === 'small' ? 'Small · 2 slots · 64×64' : map.size === 'medium' ? 'Medium · 4 slots · 96×96' : 'Large · 8 slots · 128×128'}</small></span>
+    <span class="map-card-copy"><strong>${escapeHtml(map.name)}</strong><small>${map.size === 'small' ? 'Small' : map.size === 'medium' ? 'Medium' : 'Large'} · ${map.starts.length} slots · ${map.width}×${map.height}</small></span>
   </button>`;
 }
 

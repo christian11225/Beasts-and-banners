@@ -34,6 +34,7 @@ import {
   bestCameraCenter,
   countSprites,
   hasStableBacklog,
+  memberOffset,
   percentile,
   regionOf,
   summarizeFrameTimes,
@@ -42,6 +43,7 @@ import {
 } from './metrics';
 import {
   BENCHMARK_MAP_ID,
+  BENCHMARK_CAMERA_CENTER,
   BENCHMARK_SEED,
   BENCHMARK_ZONES,
   BenchmarkDirector,
@@ -158,7 +160,7 @@ const state: BenchState = {
   environment: null,
   viewportElement: null,
   viewport: DEFAULT_VIEWPORT,
-  cameraCenter: { x: 64, y: 64 },
+  cameraCenter: BENCHMARK_CAMERA_CENTER,
   warmupSamples: [],
   warmupWallStart: 0,
   warmupEndTick: 0,
@@ -214,7 +216,11 @@ function recordAttackEvents(events: GameEvent[]): void {
       const owner = state.simulation!.state.players[event.ownerId];
       if (owner?.control === 'ai') measurement.aiAttackEvents += 1;
       measurement.attackEventsByPlayer.set(event.ownerId, (measurement.attackEventsByPlayer.get(event.ownerId) ?? 0) + 1);
-      const region = regionOf({ x: event.x, y: event.y }, 128);
+      const region = regionOf(
+        { x: event.x, y: event.y },
+        state.simulation!.state.map.width,
+        state.simulation!.state.map.height,
+      );
       measurement.regionAttacks[region] = (measurement.regionAttacks[region] ?? 0) + 1;
       const cell = battleCellOf({ x: event.x, y: event.y });
       measurement.battleCells[cell] = (measurement.battleCells[cell] ?? 0) + 1;
@@ -301,7 +307,7 @@ async function warmup(options: BenchWarmupOptions = {}): Promise<unknown> {
   const target = options.targetOnScreenSoldiers ?? 1150;
   const sampleEvery = options.sampleEvery ?? 300;
   const chunkTicks = options.chunkTicks ?? 150;
-  const cameraCenter = options.cameraCenter ?? { x: 64, y: 64 };
+  const cameraCenter = options.cameraCenter ?? BENCHMARK_CAMERA_CENTER;
   state.phase = 'warmup';
   state.warmupWallStart = performance.now();
   state.warmupSamples = [];
@@ -674,28 +680,55 @@ function describeNextInput(): InputAction {
   const own = view.units.filter((unit) => unit.ownerId === humanId && unit.maxMembers > 1);
   const inSafeRegion = (point: { x: number; y: number }): boolean =>
     point.x > rect.width * 0.2 && point.x < rect.width * 0.75 && point.y > rect.height * 0.1 && point.y < rect.height * 0.6;
-  const onScreen = own.filter((unit) => inSafeRegion(renderer.projectEntity(unit)));
+  const onScreen = own.filter((unit) => inSafeRegion(renderer.projectRenderedEntity(unit)));
   const index = state.inputIndex;
   state.inputIndex += 1;
   const pick = onScreen.length > 0 ? onScreen[index % onScreen.length] : own[index % Math.max(1, own.length)];
-  const base = pick ? renderer.projectEntity(pick) : { x: rect.width / 2, y: rect.height / 2 };
+  const center = pick ? renderer.projectRenderedEntity(pick) : { x: rect.width / 2, y: rect.height / 2 };
+  const zoom = currentCamera(state.viewport).zoom;
+  const ownTeam = view.players.find((player) => player.id === humanId)?.team;
   const clampX = (x: number): number => Math.min(rect.width * 0.75, Math.max(rect.width * 0.2, x));
   const clampY = (y: number): number => Math.min(rect.height * 0.6, Math.max(rect.height * 0.1, y));
-  const client = (point: { x: number; y: number }): { x: number; y: number } => ({
+  const client = (point: Point): { x: number; y: number } => ({
     x: rect.left + clampX(point.x),
     y: rect.top + clampY(point.y),
   });
+  const selectPick = (): { point: Point; detail: string } => {
+    if (!pick) return { point: client(center), detail: 'left-click select company none' };
+    for (let member = 0; member < pick.members; member += 1) {
+      const rendered = renderer.projectRenderedEntity(pick);
+      const offset = memberOffset(member);
+      const point = client({ x: rendered.x + offset.x * zoom, y: rendered.y + offset.y * zoom });
+      if (renderer.pickEntity(view, point.x, point.y)?.id === pick.id) {
+        return { point, detail: `left-click select company ${pick.id} via rendered member ${member}` };
+      }
+    }
+    return { point: client(center), detail: `left-click select company ${pick.id}; no direct member hit found` };
+  };
+  const moveDestination = (candidate: Point): { point: Point; detail: string } => {
+    const offsets = [[0, 0], [48, 0], [-48, 0], [0, 48], [0, -48], [72, 72], [-72, -72], [96, 0], [-96, 0]];
+    for (const [dx, dy] of offsets) {
+      const point = client({ x: candidate.x + dx, y: candidate.y + dy });
+      const hit = renderer.pickEntity(view, point.x, point.y);
+      const owner = hit ? view.players.find((player) => player.id === hit.ownerId) : undefined;
+      const enemy = hit && owner && owner.team !== ownTeam && !view.selectedLastSeen.has(hit.id);
+      if (!enemy) {
+        return { point, detail: `right-click move order; ${hit ? `friendly ${hit.kind} ${hit.id}` : 'verified empty terrain'}` };
+      }
+    }
+    return { point: client(candidate), detail: 'right-click move order; no verified non-enemy destination found' };
+  };
   switch (index % 6) {
     case 0: {
-      const target = client(base);
-      return { kind: 'click', x: target.x, y: target.y, button: 'left', detail: `left-click select company ${pick?.id ?? 'none'}` };
+      const target = selectPick();
+      return { kind: 'click', x: target.point.x, y: target.point.y, button: 'left', detail: target.detail };
     }
     case 1: {
-      const target = client({ x: base.x + 130, y: base.y + 70 });
-      return { kind: 'click', x: target.x, y: target.y, button: 'right', detail: 'right-click move order' };
+      const target = moveDestination({ x: center.x + 130, y: center.y + 70 });
+      return { kind: 'click', x: target.point.x, y: target.point.y, button: 'right', detail: target.detail };
     }
     case 2: {
-      const target = client({ x: base.x - 150, y: base.y - 50 });
+      const target = client({ x: center.x - 150, y: center.y - 50 });
       return { kind: 'keyThenClick', key: 'a', x: target.x, y: target.y, detail: 'A + click attack-move order' };
     }
     case 3:

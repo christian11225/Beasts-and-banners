@@ -22,6 +22,8 @@ export function emptyStats(): PlayerStats {
   return {
     goldMined: 0,
     goldSpent: 0,
+    goldRaided: 0,
+    goldStolen: 0,
     companiesTrained: 0,
     companiesLost: 0,
     unitsTrained: 0,
@@ -108,6 +110,7 @@ export function createInitialState(config: SkirmishConfig, map: SimulationMap, r
     control: player.control,
     difficulty: player.difficulty,
     gold: registry.balance.startGold,
+    pendingRefund: 0,
     color: TEAM_COLORS[player.team % TEAM_COLORS.length],
     emblem: TEAM_EMBLEMS[player.team % TEAM_EMBLEMS.length],
     start: starts[id],
@@ -219,6 +222,7 @@ export function createBuilding(
     queue: [],
     cooldown: 0,
     attackFlash: 0,
+    storedGold: 0,
   };
   state.buildings.push(building);
   return building;
@@ -332,6 +336,8 @@ export function eliminatePlayer(state: GameState, playerId: number): void {
   const player = state.players[playerId];
   if (!player || player.eliminated) return;
   player.eliminated = true;
+  player.gold = 0;
+  player.pendingRefund = 0;
   player.buildQueue = [];
   player.reservedPopulation = 0;
   for (const unit of [...state.units]) {
@@ -341,6 +347,7 @@ export function eliminatePlayer(state: GameState, playerId: number): void {
   for (const building of state.buildings) {
     if (building.ownerId !== playerId) continue;
     building.queue = [];
+    building.storedGold = 0;
     building.active = false;
     building.targetId = undefined;
   }

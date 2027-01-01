@@ -28,6 +28,7 @@ import {
 } from './metrics';
 import {
   BENCHMARK_MAP_ID,
+  BENCHMARK_CAMERA_CENTER,
   BenchmarkDirector,
   createBenchmarkConfig,
   DEFAULT_VIEWPORT,
@@ -101,7 +102,7 @@ export interface HeadlessRunResult {
   minOnScreenSoldiersAfterWarmup: number;
 }
 
-export const DEFAULT_CAMERA_CENTER: Point = { x: 64, y: 64 };
+export const DEFAULT_CAMERA_CENTER: Point = BENCHMARK_CAMERA_CENTER;
 
 export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): HeadlessRunResult {
   const maxTicks = options.maxTicks ?? 12000;
@@ -135,7 +136,7 @@ export function runHeadlessBenchmark(options: HeadlessRunOptions = {}): Headless
       const owner = state.players[event.ownerId];
       if (owner?.control === 'ai') aiAttackEvents += 1;
       else humanAttackEvents += 1;
-      const region = regionOf({ x: event.x, y: event.y }, state.map.width);
+      const region = regionOf({ x: event.x, y: event.y }, state.map.width, state.map.height);
       regionAttacksTotal[region] = (regionAttacksTotal[region] ?? 0) + 1;
       regionAttacksWindow[region] = (regionAttacksWindow[region] ?? 0) + 1;
       const cell = battleCellOf({ x: event.x, y: event.y });

@@ -9,7 +9,7 @@ matches the in-game **How to Play** screen and the input handling in
 
 | Input | Action |
 |---|---|
-| Left click | Select a single company or building. |
+| Left click | Select a single company, cart, machine or building using the rendered sprite bounds. |
 | Left drag | Box-select multiple companies. |
 | Shift + click / drag | Add to or remove from the current selection. |
 | Double click | Select all companies of the same type on screen. |
@@ -53,8 +53,10 @@ The sidebar has three tabs: **Build**, **Train** and **Orders**.
 
 1. **Build tab** — click a building to enqueue it (gold is reserved immediately).
    When fabrication finishes, click **Place** and click a valid tile inside your build
-   radius. **Esc** cancels placement. Cancelling an order refunds 100% before it
-   starts and 75% while in progress.
+   radius. The placement preview draws the actual Keep/Base Camp range outline.
+   **Esc** cancels placement. Cancelling an order refunds 100% before it starts
+   and 75% while in progress. If storage destruction removes refund capacity, the
+   remainder is shown as pending and paid automatically when space opens.
 2. **Walls and gates** — chosen from the Build tab and dragged directly on the map in
    straight lines (a single drag is limited to 128 segments), outside the shared build
    queue. Finished walls block movement; destroyed segments become passable again.
@@ -63,6 +65,10 @@ The sidebar has three tabs: **Build**, **Train** and **Orders**.
    dropdown), then click a unit to train it. One order trains a full company of ten
    visible soldiers for regular infantry/ranged/cavalry. Right click with a producer
    selected to set its rally point. Each building queues up to 5 production orders.
+   Buttons show price, company size, speed, defense/HP, attack, range and army-place
+   cost. Houses add 5 army places (10 base, 30 maximum); each storage building adds
+   1,500 finite gold capacity. Build another Treasury / Spoils Hoard / Gold Vault
+   when full.
 4. **Repair** — select a damaged building and use the repair action in the sidebar to
    toggle repairs. Repairs cost 0.25 gold per restored hit point.
 
@@ -82,7 +88,8 @@ ends when only one team remains (Conquest); the results screen offers **Rematch*
 ## Skirmish setup (menu)
 
 - **Quick Start** — immediately starts a 1v1 against a Normal AI on Ember Crossing.
-- **Skirmish** — choose a map, a preset (1v1, 2v2, 4v4, Free-for-All) and configure
+- **Skirmish** — choose Ember Crossing (96×96), Hollowwood Basin (128×128) or
+  The Broken March (160×160), a preset (1v1, 2v2, 4v4, Free-for-All) and configure
   each slot: control (Human / AI / Closed), faction, team (1–8), start position
   (Auto or a specific slot) and, for AI slots, difficulty (Easy / Normal / Hard).
   Exactly one human player is required; all other active slots are AI.
@@ -93,7 +100,7 @@ ends when only one team remains (Conquest); the results screen offers **Rematch*
 | Difficulty | Think interval | Attack interval | Attack threshold / group | Behavior |
 |---|---|---|---|---|
 | Easy | 90 ticks (4.5 s) | 1,800 ticks (90 s) | 2 / 1 company | Mainly defensive; 6 military places, production every 18 s, leashed Keep defense and occasional raids only against visible nearby units. |
-| Normal | 45 ticks (2.25 s) | 720 ticks (36 s) | 4 / up to 5 companies | 12 military places, production every 12 s, with a home reserve. |
+| Normal | 35 ticks (1.75 s) | 600 ticks (30 s) | 3 / up to 6 companies | 14 military places, production every 10 s, with a home reserve. |
 | Hard | 25 ticks (1.25 s) | 480 ticks (24 s) | 3 / up to 7 companies | 16 military places, production every 9 s; builds counters and withdraws from fortified gates to prepare siege. |
 
 (Intervals from `AI_BALANCE` in

@@ -139,7 +139,11 @@ describe('BALANCE constants', () => {
   it('defines the core match rules from the design prompt', () => {
     expect(BALANCE.ticksPerSecond).toBe(20);
     expect(BALANCE.startingGold).toBe(700);
-    expect(BALANCE.populationCap).toBe(20);
+    expect(BALANCE.populationCap).toBe(10);
+    expect(BALANCE.maxPopulationCap).toBe(30);
+    expect(BALANCE.housingPopulationBonus).toBe(5);
+    expect(BALANCE.liquidGoldCapacity).toBe(1500);
+    expect(BALANCE.storageCapacityPerBuilding).toBe(1500);
     expect(BALANCE.companySize).toBe(10);
     expect(BALANCE.refundRates.notStarted).toBe(1);
     expect(BALANCE.refundRates.inProgress).toBe(0.75);
@@ -249,13 +253,13 @@ describe('factions', () => {
 // ---------------------------------------------------------------------------
 
 describe('unit definitions', () => {
-  it('defines all 24 units: 7 combat units plus a Gold Cart variant per faction', () => {
-    expect(ALL_UNITS).toHaveLength(24);
+  it('defines all 27 units: 8 combat units plus a Gold Cart variant per faction', () => {
+    expect(ALL_UNITS).toHaveLength(27);
     for (const faction of FACTION_IDS) {
-      expect(getUnitsForFaction(faction)).toHaveLength(8);
+      expect(getUnitsForFaction(faction)).toHaveLength(9);
     }
-    expect(getUnitIds()).toHaveLength(24);
-    expect(getUnitIds('humans')).toHaveLength(8);
+    expect(getUnitIds()).toHaveLength(27);
+    expect(getUnitIds('humans')).toHaveLength(9);
   });
 
   it('uses the exact English names from the design prompt', () => {
@@ -267,6 +271,7 @@ describe('unit definitions', () => {
       'scout-rider': 'Scout Rider',
       'siege-ram': 'Siege Ram',
       'field-trebuchet': 'Field Trebuchet',
+      'firepot-company': 'Firepot Company',
       'axe-mob': 'Axe Mob',
       'hook-spears': 'Hook Spears',
       'ash-slingers': 'Ash Slingers',
@@ -274,6 +279,7 @@ describe('unit definitions', () => {
       'wolf-scout': 'Wolf Scout',
       'stone-golem': 'Stone Golem',
       'ironjaw-ram': 'Ironjaw Ram',
+      'marrow-ogre': 'Marrow Ogre',
       'grove-blades': 'Grove Blades',
       'thorn-wardens': 'Thorn Wardens',
       'longbow-company': 'Longbow Company',
@@ -281,6 +287,7 @@ describe('unit definitions', () => {
       'glade-scout': 'Glade Scout',
       'war-elephant': 'War Elephant',
       'thorn-ballista': 'Thorn Ballista',
+      'briar-colossus': 'Briar Colossus',
     };
     for (const [id, name] of Object.entries(expectedNames)) {
       expect(getUnitDefinition(id as keyof typeof UNITS).name).toBe(name);
@@ -296,6 +303,7 @@ describe('unit definitions', () => {
       'scout-rider': 70,
       'siege-ram': 210,
       'field-trebuchet': 320,
+      'firepot-company': 170,
       'axe-mob': 105,
       'hook-spears': 120,
       'ash-slingers': 125,
@@ -303,6 +311,7 @@ describe('unit definitions', () => {
       'wolf-scout': 65,
       'stone-golem': 330,
       'ironjaw-ram': 230,
+      'marrow-ogre': 240,
       'grove-blades': 115,
       'thorn-wardens': 135,
       'longbow-company': 165,
@@ -310,6 +319,7 @@ describe('unit definitions', () => {
       'glade-scout': 75,
       'war-elephant': 350,
       'thorn-ballista': 260,
+      'briar-colossus': 310,
     };
     for (const [id, price] of Object.entries(expectedPrices)) {
       expect(getUnitDefinition(id as keyof typeof UNITS).price).toBe(price);
@@ -321,6 +331,7 @@ describe('unit definitions', () => {
       'shieldguard',
       'royal-pikemen',
       'crossbow-company',
+      'firepot-company',
       'iron-knights',
       'axe-mob',
       'hook-spears',
@@ -338,9 +349,11 @@ describe('unit definitions', () => {
       'wolf-scout',
       'stone-golem',
       'ironjaw-ram',
+      'marrow-ogre',
       'glade-scout',
       'war-elephant',
       'thorn-ballista',
+      'briar-colossus',
       'gold-cart',
       'spoils-cart',
       'gold-wain',
@@ -357,11 +370,12 @@ describe('unit definitions', () => {
     }
   });
 
-  it('charges population correctly: 1 standard, 2 for golem/elephant, 0 for carts', () => {
+  it('charges population correctly: 1 standard, 2 for large beasts, 0 for carts', () => {
+    const largeBeasts = new Set(['stone-golem', 'war-elephant', 'marrow-ogre', 'briar-colossus']);
     for (const definition of ALL_UNITS) {
       if (definition.isHarvester) {
         expect(definition.populationCost, definition.id).toBe(0);
-      } else if (definition.id === 'stone-golem' || definition.id === 'war-elephant') {
+      } else if (largeBeasts.has(definition.id)) {
         expect(definition.populationCost, definition.id).toBe(2);
       } else {
         expect(definition.populationCost, definition.id).toBe(1);
@@ -567,10 +581,10 @@ describe('unit definitions', () => {
 // ---------------------------------------------------------------------------
 
 describe('building definitions', () => {
-  it('defines all 30 buildings: ten shared roles times three factions', () => {
-    expect(ALL_BUILDINGS).toHaveLength(30);
+  it('defines all 36 buildings: twelve shared roles times three factions', () => {
+    expect(ALL_BUILDINGS).toHaveLength(36);
     for (const faction of FACTION_IDS) {
-      expect(getBuildingsForFaction(faction)).toHaveLength(10);
+      expect(getBuildingsForFaction(faction)).toHaveLength(12);
     }
   });
 
@@ -593,9 +607,15 @@ describe('building definitions', () => {
     expect(getBuildingByRole('humans', 'siegeProduction').name).toBe('Siege Workshop');
     expect(getBuildingByRole('orcs', 'siegeProduction').name).toBe('Scrapworks');
     expect(getBuildingByRole('elves', 'siegeProduction').name).toBe('Thornwright Lodge');
-    expect(getBuildingByRole('humans', 'expansion').name).toBe('Outpost');
-    expect(getBuildingByRole('orcs', 'expansion').name).toBe('War Post');
-    expect(getBuildingByRole('elves', 'expansion').name).toBe('Watchpost');
+    expect(getBuildingByRole('humans', 'expansion').name).toBe('Base Camp');
+    expect(getBuildingByRole('orcs', 'expansion').name).toBe('Raid Camp');
+    expect(getBuildingByRole('elves', 'expansion').name).toBe('Grove Camp');
+    expect(getBuildingByRole('humans', 'housing').name).toBe('House');
+    expect(getBuildingByRole('orcs', 'housing').name).toBe('Bone Hut');
+    expect(getBuildingByRole('elves', 'housing').name).toBe('Grove Home');
+    expect(getBuildingByRole('humans', 'storage').name).toBe('Treasury');
+    expect(getBuildingByRole('orcs', 'storage').name).toBe('Spoils Hoard');
+    expect(getBuildingByRole('elves', 'storage').name).toBe('Gold Vault');
     expect(getBuildingByRole('humans', 'lightTower').name).toBe('Arrow Tower');
     expect(getBuildingByRole('orcs', 'lightTower').name).toBe('Spike Tower');
     expect(getBuildingByRole('elves', 'lightTower').name).toBe('Thorn Tower');
@@ -613,7 +633,9 @@ describe('building definitions', () => {
       basicProduction: 180,
       heavyProduction: 300,
       siegeProduction: 320,
-      expansion: 160,
+      expansion: 180,
+      housing: 100,
+      storage: 225,
       lightTower: 150,
       heavyTower: 280,
       wall: 20,
@@ -642,6 +664,8 @@ describe('building definitions', () => {
         'basicProduction',
       ]);
       expect(getBuildingByRole(faction, 'expansion').requiresRoles).toEqual(['main']);
+      expect(getBuildingByRole(faction, 'housing').requiresRoles).toEqual(['main']);
+      expect(getBuildingByRole(faction, 'storage').requiresRoles).toEqual(['goldDropOff']);
       expect(getBuildingByRole(faction, 'lightTower').requiresRoles).toEqual(['main']);
       expect(getBuildingByRole(faction, 'heavyTower').requiresRoles).toEqual(['siegeProduction']);
       expect(getBuildingByRole(faction, 'wall').requiresRoles).toEqual(['main']);
@@ -681,6 +705,7 @@ describe('building definitions', () => {
       'shieldguard',
       'royal-pikemen',
       'crossbow-company',
+      'firepot-company',
       'scout-rider',
     ]);
     expect(getUnitsProducedBy(getBuildingByRole('humans', 'heavyProduction').id).map((u) => u.id)).toEqual([
@@ -699,6 +724,7 @@ describe('building definitions', () => {
     expect(getUnitsProducedBy(getBuildingByRole('orcs', 'heavyProduction').id).map((u) => u.id)).toEqual([
       'boar-riders',
       'stone-golem',
+      'marrow-ogre',
     ]);
     expect(getUnitsProducedBy(getBuildingByRole('orcs', 'siegeProduction').id).map((u) => u.id)).toEqual([
       'ironjaw-ram',
@@ -712,6 +738,7 @@ describe('building definitions', () => {
     expect(getUnitsProducedBy(getBuildingByRole('elves', 'heavyProduction').id).map((u) => u.id)).toEqual([
       'stag-riders',
       'war-elephant',
+      'briar-colossus',
     ]);
     expect(getUnitsProducedBy(getBuildingByRole('elves', 'siegeProduction').id).map((u) => u.id)).toEqual([
       'thorn-ballista',
@@ -769,9 +796,9 @@ describe('map definitions', () => {
     expect(ember.name).toBe('Ember Crossing');
     expect(hollowwood.name).toBe('Hollowwood Basin');
     expect(march.name).toBe('The Broken March');
-    expect([ember.width, ember.height, ember.maxSlots]).toEqual([64, 64, 2]);
-    expect([hollowwood.width, hollowwood.height, hollowwood.maxSlots]).toEqual([96, 96, 4]);
-    expect([march.width, march.height, march.maxSlots]).toEqual([128, 128, 8]);
+    expect([ember.width, ember.height, ember.maxSlots]).toEqual([96, 96, 2]);
+    expect([hollowwood.width, hollowwood.height, hollowwood.maxSlots]).toEqual([128, 128, 4]);
+    expect([march.width, march.height, march.maxSlots]).toEqual([160, 160, 8]);
     expect(ember.size).toBe('small');
     expect(hollowwood.size).toBe('medium');
     expect(march.size).toBe('large');
@@ -847,9 +874,9 @@ describe('map definitions', () => {
 
   it('applies symmetry transforms with correct coordinate math', () => {
     const definition = getMapDefinition('ember-crossing');
-    expect(applySymmetry(definition, 8, 32, 'mirrorVertical')).toEqual({ x: 55, y: 32 });
-    expect(applySymmetry(definition, 8, 32, 'mirrorHorizontal')).toEqual({ x: 8, y: 31 });
-    expect(applySymmetry(definition, 8, 32, 'rotate180')).toEqual({ x: 55, y: 31 });
+    expect(applySymmetry(definition, 8, 32, 'mirrorVertical')).toEqual({ x: 87, y: 32 });
+    expect(applySymmetry(definition, 8, 32, 'mirrorHorizontal')).toEqual({ x: 8, y: 63 });
+    expect(applySymmetry(definition, 8, 32, 'rotate180')).toEqual({ x: 87, y: 63 });
   });
 
   it('gives every start a grass tile and a clear 3x3 Keep footprint', () => {
@@ -889,23 +916,23 @@ describe('map definitions', () => {
   });
 
   it('has exact finite gold totals per map', () => {
-    expect(getTotalGoldAmount(getMapDefinition('ember-crossing'))).toBe(2 * 8000 + 4 * 5000);
-    expect(getTotalGoldAmount(getMapDefinition('hollowwood-basin'))).toBe(4 * 8000 + 4 * 6000);
-    expect(getTotalGoldAmount(getMapDefinition('the-broken-march'))).toBe(8 * 8000 + 8 * 4000);
+    expect(getTotalGoldAmount(getMapDefinition('ember-crossing'))).toBe(10800);
+    expect(getTotalGoldAmount(getMapDefinition('hollowwood-basin'))).toBe(16800);
+    expect(getTotalGoldAmount(getMapDefinition('the-broken-march'))).toBe(32000);
   });
 
   it('gives all starts comparable fair access to base and contested gold', () => {
     const expectations: Record<string, { baseDistance: number; contestedDistance: number; baseAmount: number }> = {
-      'ember-crossing': { baseDistance: 6, contestedDistance: 20, baseAmount: 8000 },
+      'ember-crossing': { baseDistance: 9, contestedDistance: 30, baseAmount: 2400 },
       'hollowwood-basin': {
-        baseDistance: Math.hypot(6, 6),
-        contestedDistance: Math.hypot(26, 26),
-        baseAmount: 8000,
+        baseDistance: 11.313708498984761,
+        contestedDistance: 48.083261120685236,
+        baseAmount: 2400,
       },
       'the-broken-march': {
-        baseDistance: Math.hypot(6, 6),
-        contestedDistance: Math.hypot(20, 20),
-        baseAmount: 8000,
+        baseDistance: 11.313708498984761,
+        contestedDistance: 35.35533905932738,
+        baseAmount: 2400,
       },
     };
     for (const definition of listMapDefinitions()) {
@@ -955,23 +982,28 @@ describe('map definitions', () => {
   it('offers an alternative route when the main crossing is blocked', () => {
     // Ember Crossing: block the north bridge; the south bridge still connects.
     const ember = getMapDefinition('ember-crossing');
-    const emberBlocked = withTerrainRect(ember, 30, 18, 33, 21, 'water');
-    const emberVisited = bfs(ember, 8, 32, emberBlocked);
-    expect(emberVisited[32][55]).toBe(true);
+    const emberWest = ember.startSlots[0];
+    const emberEast = ember.startSlots[1];
+    const emberBlocked = withTerrainRect(ember, 45, 27, 50, 32, 'water');
+    const emberVisited = bfs(ember, emberWest.x, emberWest.y, emberBlocked);
+    expect(emberVisited[emberEast.y][emberEast.x]).toBe(true);
 
     // Hollowwood Basin: block the northwest start's east pass; the south pass
     // still reaches the contested basin vein.
     const hollowwood = getMapDefinition('hollowwood-basin');
-    const hollowwoodBlocked = withTerrainRect(hollowwood, 30, 20, 33, 23, 'rock');
-    const hollowwoodVisited = bfs(hollowwood, 14, 14, hollowwoodBlocked);
-    expect(hollowwoodVisited[40][40]).toBe(true);
+    const hollowwoodStart = hollowwood.startSlots[0];
+    const hollowwoodBlocked = withTerrainRect(hollowwood, 40, 27, 44, 31, 'rock');
+    const hollowwoodVisited = bfs(hollowwood, hollowwoodStart.x, hollowwoodStart.y, hollowwoodBlocked);
+    expect(hollowwoodVisited[53][53]).toBe(true);
 
     // The Broken March: block the western river bridge; the wall passes and
     // the central corridor still connect the northern starts.
     const march = getMapDefinition('the-broken-march');
-    const marchBlocked = withTerrainRect(march, 30, 30, 33, 33, 'water');
-    const marchVisited = bfs(march, 16, 16, marchBlocked);
-    expect(marchVisited[16][111]).toBe(true);
+    const marchStart = march.startSlots[0];
+    const marchTarget = march.startSlots[2];
+    const marchBlocked = withTerrainRect(march, 38, 38, 41, 41, 'water');
+    const marchVisited = bfs(march, marchStart.x, marchStart.y, marchBlocked);
+    expect(marchVisited[marchTarget.y][marchTarget.x]).toBe(true);
   });
 
   it('has obstacles, bridges and passes on every map', () => {

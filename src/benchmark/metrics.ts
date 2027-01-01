@@ -101,7 +101,7 @@ export interface SpriteCount {
   companiesWithMembersOnScreen: number;
   /** All units whose center is inside the viewport. */
   units: number;
-  /** Per-member sprites inside the viewport belonging to units in the central corridor band (y 56..71). */
+  /** Per-member sprites inside the viewport belonging to units in the map-scaled central corridor band. */
   corridorSoldiers: number;
   /** Company member sprites in the whole fog-filtered view (any position). */
   viewSoldiers: number;
@@ -165,7 +165,8 @@ export function countSprites(view: GameView, camera: CameraView): SpriteCount {
       if (insideMargin) memberSpritesWithMargin += 1;
       if (screenX >= 0 && screenY >= 0 && screenX <= camera.viewport.width && screenY <= camera.viewport.height) {
         membersInside += 1;
-        if (unit.y >= 56 && unit.y <= 71) corridorSoldiers += 1;
+        const corridor = corridorBounds(view.map.height);
+        if (unit.y >= corridor.minimumY && unit.y <= corridor.maximumY) corridorSoldiers += 1;
       }
     }
     memberSprites += membersInside;
@@ -221,11 +222,19 @@ export function bestCameraCenter(
 /** Coarse map regions used to prove battles happen in multiple locations. */
 export type MapRegion = 'NW' | 'NE' | 'SW' | 'SE' | 'corridor';
 
-export function regionOf(point: Point, mapWidth = 128): MapRegion {
-  // The Broken March: two wall lines at y 56-59 and y 68-71 flank the central
-  // east-west corridor (y 60-67). Attacks inside y 56-71 count as corridor.
-  if (point.y >= 56 && point.y <= 71) return 'corridor';
-  const northSouth = point.y < 56 ? 'N' : 'S';
+export function corridorBounds(mapHeight = 160): { minimumY: number; maximumY: number } {
+  // The source layout uses y 56..71 on a 128-tile map. Scale the same
+  // inclusive band for the enlarged 160-tile Broken March (70..89).
+  return {
+    minimumY: Math.floor(mapHeight * 56 / 128),
+    maximumY: Math.ceil(mapHeight * 72 / 128) - 1,
+  };
+}
+
+export function regionOf(point: Point, mapWidth = 160, mapHeight = mapWidth): MapRegion {
+  const corridor = corridorBounds(mapHeight);
+  if (point.y >= corridor.minimumY && point.y <= corridor.maximumY) return 'corridor';
+  const northSouth = point.y < corridor.minimumY ? 'N' : 'S';
   const westEast = point.x < mapWidth / 2 ? 'W' : 'E';
   return `${northSouth}${westEast}` as MapRegion;
 }
@@ -255,8 +264,11 @@ export function hashGameState(state: GameState): number {
   ];
   for (const player of state.players) {
     parts.push(
-      `p${player.id}:${player.gold.toFixed(3)}:${player.usedPopulation}:${player.reservedPopulation}:${player.eliminated ? 1 : 0}:${player.stats.companiesTrained}:${player.stats.companiesLost}`,
+      `p${player.id}:${player.gold.toFixed(3)}:${player.pendingRefund.toFixed(3)}:${player.usedPopulation}:${player.reservedPopulation}:${player.eliminated ? 1 : 0}:${player.stats.companiesTrained}:${player.stats.companiesLost}`,
     );
+    for (const order of player.buildQueue) {
+      parts.push(`bo${player.id}:${order.id}:${order.buildingTypeId}:${order.cost}:${order.started ? 1 : 0}:${order.remainingTicks}:${order.status}`);
+    }
   }
   for (const unit of state.units) {
     parts.push(
@@ -265,8 +277,11 @@ export function hashGameState(state: GameState): number {
   }
   for (const building of state.buildings) {
     parts.push(
-      `b${building.id}:${building.ownerId}:${building.typeId}:${building.x}:${building.y}:${building.health.toFixed(3)}:${building.constructionRemaining}:${building.active ? 1 : 0}:${building.queue.length}`,
+      `b${building.id}:${building.ownerId}:${building.typeId}:${building.x}:${building.y}:${building.health.toFixed(3)}:${building.constructionRemaining}:${building.active ? 1 : 0}:${building.queue.length}:${building.storedGold.toFixed(3)}`,
     );
+    for (const order of building.queue) {
+      parts.push(`po${building.id}:${order.id}:${order.unitTypeId}:${order.cost}:${order.started ? 1 : 0}:${order.remainingTicks}:${order.population}`);
+    }
   }
   let hash = 0x811c9dc5;
   const text = parts.join('|');

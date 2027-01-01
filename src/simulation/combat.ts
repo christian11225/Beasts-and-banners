@@ -11,6 +11,7 @@ import {
   removeUnit,
 } from './state';
 import { invalidateNavigation } from './movement';
+import { getFreeGoldCapacity, loseStoredGold, raidStorage } from './progression';
 import type { BuildingEntity, Entity, GameState, UnitEntity } from './types';
 import { areEnemies, canSeeEntity } from './visibility';
 
@@ -19,6 +20,7 @@ interface PendingDamage {
   sourceOwnerId: number;
   targetId: number;
   amount: number;
+  raidGold?: number;
 }
 
 interface TargetGrid {
@@ -75,6 +77,7 @@ export function damageEntity(state: GameState, registry: RulesRegistry, sourceOw
   const owner = state.players[target.ownerId];
   const attacker = state.players[sourceOwnerId];
   const rules = registry.getBuilding(target.typeId);
+  if (rules?.role === 'storage' && target.storedGold > 0) loseStoredGold(state, registry, target);
   releaseBuildingQueue(state, registry, target);
   const index = state.buildings.indexOf(target);
   if (index >= 0) state.buildings.splice(index, 1);
@@ -106,6 +109,7 @@ function nearestTarget(
   source: Entity,
   weapon: WeaponRules,
   radius: number,
+  isSuppressed: (targetId: number) => boolean = () => false,
 ): Entity | undefined {
   const sourceOwner = state.players[source.ownerId];
   const sourcePoint = entityPoint(source);
@@ -118,6 +122,7 @@ function nearestTarget(
     for (let x = centerX - cellRadius; x <= centerX + cellRadius; x += 1) {
       for (const target of grid.cells.get(`${x},${y}`) ?? []) {
         if (target.id === source.id || !areEnemies(state, source.ownerId, target.ownerId)) continue;
+        if (isSuppressed(target.id)) continue;
         if (sourceOwner.eliminated || state.players[target.ownerId]?.eliminated && target.kind === 'unit') continue;
         if (!weaponCanTarget(state, registry, weapon, target)) continue;
         if (!canSeeEntity(state, source.ownerId, target)) continue;
@@ -159,6 +164,16 @@ function acquireUnitTarget(state: GameState, registry: RulesRegistry, grid: Targ
     return;
   }
 
+  // Plain movement and harvesting never divert into automatic combat. Only
+  // idle units, Attack Move, Patrol and Hold acquire targets on their own;
+  // explicit attack orders were handled above and keep their assigned target.
+  if (order?.type === 'move' || order?.type === 'harvest') {
+    unit.targetId = undefined;
+    unit.combatOrigin = undefined;
+    unit.setupProgress = 0;
+    return;
+  }
+
   const current = unit.targetId === undefined ? undefined : getEntity(state, unit.targetId);
   if (current) {
     const visible = canSeeEntity(state, unit.ownerId, current);
@@ -174,11 +189,11 @@ function acquireUnitTarget(state: GameState, registry: RulesRegistry, grid: Targ
   if (budget <= 0) return;
   acquisitionBudgets.set(state, budget - 1);
   const radius = order?.type === 'hold' ? weapon.range : Math.max(weapon.range, registry.getUnit(unit.typeId)?.sight ?? weapon.range);
-  const target = nearestTarget(state, registry, grid, unit, weapon, radius);
-  if (!target || suppressed(state, unit, target.id)) {
-    if (target && suppressed(state, unit, target.id)) unit.targetId = undefined;
-    return;
-  }
+  const target = nearestTarget(
+    state, registry, grid, unit, weapon, radius,
+    (targetId) => suppressed(state, unit, targetId),
+  );
+  if (!target) return;
   unit.targetId = target.id;
   unit.combatOrigin = { x: unit.x, y: unit.y };
   unit.setupProgress = 0;
@@ -207,7 +222,9 @@ function queueAttack(state: GameState, registry: RulesRegistry, source: Entity, 
   if (targetDistance > weapon.range || targetDistance < (weapon.minimumRange ?? 0)) return false;
 
   if (source.kind === 'unit') {
-    const moved = source.previousX !== source.x || source.previousY !== source.y || source.state === 'moving';
+    // Local separation may adjust a position after movement, but it is not a
+    // movement order and must not continuously suppress stationary attacks.
+    const moved = source.state === 'moving' || source.state === 'harvesting';
     if (moved && !weapon.canFireWhileMoving) {
       source.setupProgress = 0;
       return false;
@@ -221,10 +238,18 @@ function queueAttack(state: GameState, registry: RulesRegistry, source: Entity, 
   }
 
   const memberMultiplier = source.kind === 'unit' && source.maxMembers > 0 ? source.members / source.maxMembers : 1;
-  const amount = attackDamage(state, registry, weapon, target, memberMultiplier);
-  if (amount <= 0) return false;
-  pending.push({ sourceId: source.id, sourceOwnerId: source.ownerId, targetId: target.id, amount });
-  if (weapon.splashRadius && weapon.splashRadius > 0) {
+  const raidGold = source.kind === 'unit' && target.kind === 'building'
+    && weapon.storageRaidAmount !== undefined
+    && registry.getBuilding(target.typeId)?.role === 'storage'
+    ? Math.min(weapon.storageRaidAmount, target.storedGold)
+    : 0;
+  // A raid that cannot fit in the raider's refund-aware free capacity is not
+  // an attack: do not consume cooldown, flash, or emit a misleading event.
+  if (raidGold > 0 && source.kind === 'unit' && getFreeGoldCapacity(state, registry, source.ownerId) <= 0) return false;
+  const amount = raidGold > 0 ? 0 : attackDamage(state, registry, weapon, target, memberMultiplier);
+  if (amount <= 0 && raidGold <= 0) return false;
+  pending.push({ sourceId: source.id, sourceOwnerId: source.ownerId, targetId: target.id, amount, raidGold: raidGold > 0 ? raidGold : undefined });
+  if (raidGold <= 0 && weapon.splashRadius && weapon.splashRadius > 0) {
     const impact = entityPoint(target);
     for (const candidate of [...state.units, ...state.buildings]) {
       if (candidate.id === target.id || !areEnemies(state, source.ownerId, candidate.ownerId)) continue;
@@ -280,7 +305,13 @@ export function updateCombat(state: GameState, registry: RulesRegistry): void {
   pending.sort((a, b) => a.sourceId - b.sourceId || a.targetId - b.targetId);
   for (const damage of pending) {
     const target = getEntity(state, damage.targetId);
-    if (target) damageEntity(state, registry, damage.sourceOwnerId, target, damage.amount);
+    if (!target) continue;
+    if (damage.raidGold && target.kind === 'building') {
+      const source = getEntity(state, damage.sourceId);
+      if (source?.kind === 'unit') raidStorage(state, registry, source, target, damage.raidGold);
+      continue;
+    }
+    damageEntity(state, registry, damage.sourceOwnerId, target, damage.amount);
   }
 }
 

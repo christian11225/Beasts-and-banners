@@ -113,18 +113,21 @@ export function getUnitTooltip(definition: UnitDefinition): string {
     `Role: ${definition.roleDescription} (${TARGET_ROLE_LABELS[definition.targetRole]}, ${ARMOR_CLASS_LABELS[definition.armorClass]})`,
   );
   lines.push(
-    `Health ${definition.health}, speed ${definition.speedTilesPerSecond} tiles/s, sight ${getEffectiveSightTiles(definition)} tiles`,
+    `Defense: ${ARMOR_CLASS_LABELS[definition.armorClass]}, ${definition.health} HP; speed ${definition.speedTilesPerSecond} tiles/s; sight ${getEffectiveSightTiles(definition)} tiles`,
   );
   if (definition.weapon) {
     const weapon = definition.weapon;
     lines.push(
-      `Damage ${weapon.damage} per ${formatTicks(weapon.cooldownTicks)}, range ${weapon.rangeTiles} tiles` +
+      `Attack ${weapon.damage} per ${formatTicks(weapon.cooldownTicks)}, range ${weapon.rangeTiles} tiles` +
         (weapon.minRangeTiles > 0 ? ` (min ${weapon.minRangeTiles})` : '') +
         (weapon.setupTicks > 0 ? `, setup ${formatTicks(weapon.setupTicks)}` : '') +
         (weapon.canFireWhileMoving ? ', can fire while moving' : ''),
     );
   } else {
     lines.push('No weapon.');
+  }
+  if (definition.weapon?.storageRaidAmount) {
+    lines.push(`Storage raid: steals up to ${definition.weapon.storageRaidAmount} gold per attack from an active enemy storage building.`);
   }
   lines.push(`Training: ${formatTicks(getEffectiveTrainingTicks(definition))}`);
   lines.push(`Strong against: ${formatCounterList(definition.strongAgainst)}`);
@@ -140,13 +143,19 @@ export function getUnitTooltip(definition: UnitDefinition): string {
 export function getBuildingTooltip(definition: BuildingDefinition): string {
   const lines: string[] = [];
   lines.push(
-    `${definition.name} — ${definition.price} gold, ${definition.role} (${BUILDING_ROLE_LABELS[definition.role]})`,
+    `${definition.name} — ${definition.price} gold, ${BUILDING_ROLE_LABELS[definition.role]}`,
   );
   lines.push(
     `Health ${definition.health}, sight ${getEffectiveSightTiles(definition)} tiles, footprint ${definition.footprint.width}x${definition.footprint.height}`,
   );
   if (definition.buildRadiusTiles > 0) {
     lines.push(`Grants build radius of ${definition.buildRadiusTiles} tiles.`);
+  }
+  if (definition.populationBonus > 0) {
+    lines.push(`Army capacity: +${definition.populationBonus} places while active.`);
+  }
+  if (definition.storageCapacity > 0) {
+    lines.push(`Stored gold capacity: +${definition.storageCapacity}. Enemy scouts can raid this reserve.`);
   }
   if (definition.requiresRoles.length > 0) {
     lines.push(

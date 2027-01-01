@@ -68,6 +68,7 @@ export function createPathGrid(state: GameState, registry: RulesRegistry, player
 
   const { width, height } = state.map;
   const blocked = new Uint8Array(width * height);
+  let hasDynamicBlockers = false;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       if (!isTerrainPassable(state.map, x, y)) blocked[tileIndex(state.map, x, y)] = 1;
@@ -90,7 +91,10 @@ export function createPathGrid(state: GameState, registry: RulesRegistry, player
     }
     for (let y = building.y; y < building.y + building.height; y += 1) {
       for (let x = building.x; x < building.x + building.width; x += 1) {
-        if (x >= 0 && y >= 0 && x < width && y < height) blocked[tileIndex(state.map, x, y)] = 1;
+        if (x >= 0 && y >= 0 && x < width && y < height) {
+          blocked[tileIndex(state.map, x, y)] = 1;
+          hasDynamicBlockers = true;
+        }
       }
     }
   }
@@ -98,6 +102,7 @@ export function createPathGrid(state: GameState, registry: RulesRegistry, player
   const grid: PathGrid = {
     width,
     height,
+    hasDynamicBlockers,
     isPassable(x, y) {
       return x >= 0 && y >= 0 && x < width && y < height && blocked[y * width + x] === 0;
     },
@@ -164,6 +169,8 @@ export function clearOrders(unit: UnitEntity): void {
   unit.harvestTimer = 0;
   unit.veinId = undefined;
   unit.yardId = undefined;
+  unit.suppressedTargetId = undefined;
+  unit.suppressedUntilTick = undefined;
   unit.state = 'idle';
 }
 
@@ -173,6 +180,7 @@ export function weaponCanTarget(state: GameState, registry: RulesRegistry, weapo
     return weapon.targets.includes('unit') || (targetRole !== undefined && weapon.targets.includes(targetRole));
   }
   const role = registry.getBuilding(target.typeId)?.role;
+  if (role === 'storage' && weapon.storageRaidAmount !== undefined) return target.storedGold > 0;
   if (role === 'wall' || role === 'gate') return weapon.targets.includes(role);
   return weapon.targets.includes('building') || weapon.targets.includes('structure');
 }
@@ -227,12 +235,23 @@ export function moveUnitAlongPath(
   destination: Point,
 ): 'moving' | 'arrived' | 'blocked' {
   if (distanceSquared(unit, destination) < 0.04) return 'arrived';
-  if (unit.pathRevision !== state.navigationRevision) {
+  const revisionChanged = unit.pathRevision !== state.navigationRevision;
+  if (revisionChanged) {
     unit.path = [];
     unit.pathIndex = 0;
     unit.pathRevision = state.navigationRevision;
+    // A destroyed gate or a newly completed wall can make a previously
+    // impossible route possible (or vice versa). Give the new grid a fresh
+    // chance instead of carrying the old obstacle's timeout into it.
+    unit.stuckTicks = 0;
   }
   if (unit.pathIndex >= unit.path.length) {
+    // Retry a failed route periodically, not on every tick. This keeps a
+    // waiting company from consuming the whole group's pathfinding budget.
+    if (!revisionChanged && unit.stuckTicks > 0 && unit.stuckTicks % 20 !== 0) {
+      unit.state = 'blocked';
+      return 'blocked';
+    }
     const budget = pathBudgets.get(state) ?? 0;
     if (budget <= 0) {
       unit.state = 'blocked';
@@ -242,7 +261,6 @@ export function moveUnitAlongPath(
     unit.path = findPath(createPathGrid(state, registry, unit.ownerId), unit, destination);
     unit.pathIndex = 0;
     if (unit.path.length === 0) {
-      unit.stuckTicks += 1;
       unit.state = 'blocked';
       return 'blocked';
     }
@@ -269,7 +287,13 @@ export function moveUnitAlongPath(
       remainingMovement = 0;
     }
   }
-  if (unit.pathIndex >= unit.path.length && distanceSquared(unit, destination) <= 2.25) return 'arrived';
+  if (unit.pathIndex >= unit.path.length) {
+    // findPath may snap an impassable clicked tile to its nearest passable
+    // goal. Arrive at that actual path goal instead of parking forever within
+    // 1.5 tiles of the original, unreachable destination.
+    const pathGoal = unit.path[unit.path.length - 1] ?? destination;
+    if (distanceSquared(unit, pathGoal) <= 2.25) return 'arrived';
+  }
   return 'moving';
 }
 
@@ -337,7 +361,13 @@ function updateUnitMovement(state: GameState, registry: RulesRegistry, unit: Uni
     unit.path = [];
     unit.pathRevision = -1;
   }
-  if (automaticTarget && !explicitTarget) {
+  if (automaticTarget && !explicitTarget && order.type === 'move') {
+    unit.targetId = undefined;
+    unit.combatOrigin = undefined;
+    unit.path = [];
+    unit.pathRevision = -1;
+  }
+  if (automaticTarget && !explicitTarget && order.type !== 'move') {
     const rules = registry.getUnit(unit.typeId);
     const visible = canSeeEntity(state, unit.ownerId, automaticTarget);
     const beyondLeash = unit.combatOrigin && distance(unit, unit.combatOrigin) > 6;
@@ -383,7 +413,19 @@ function updateUnitMovement(state: GameState, registry: RulesRegistry, unit: Uni
     } else finishOrder(unit);
   } else if (result === 'blocked') {
     unit.stuckTicks += 1;
-    if (unit.stuckTicks > 0 && unit.stuckTicks % 20 === 0) unit.pathRevision = -1;
+    const grid = createPathGrid(state, registry, unit.ownerId);
+    // Structures can be destroyed or opened, so their blocked orders remain
+    // alive and replan as soon as navigationRevision changes. Only a route
+    // blocked by static terrain is canceled after the bounded timeout.
+    if (unit.stuckTicks >= 40 && !grid.hasDynamicBlockers) {
+      state.events.push({
+        type: 'notice', tick: state.tick, playerId: unit.ownerId, tone: 'error',
+        message: 'Order canceled: the destination is unreachable.',
+      });
+      finishOrder(unit);
+      unit.stuckTicks = 0;
+      unit.state = 'blocked';
+    }
   }
 }
 

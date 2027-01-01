@@ -17,7 +17,7 @@ between verified behavior and remaining playtest/deployment limitations.
 | Lint | `npm run lint` | ESLint over client, server, tests and tooling. |
 | Typecheck | `npm run typecheck` | Strict client/tests config and separate server config. |
 | Unit + server tests | `npm test` / `npm run test:unit` | Vitest behavior, integration, game-data and server suites. |
-| Browser tests | `npm run test:e2e` | Eight Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add eight in Firefox. |
+| Browser tests | `npm run test:e2e` | Fourteen Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add fourteen in Firefox. |
 | NixOS browsers | `nix-shell -p nodejs_22 chromium firefox --run './scripts/test-browsers-nixos.sh'` | Both browser projects with dynamically derived Firefox libraries. |
 | Production build | `npm run build` | Typecheck, Vite client build and compiled Node server. |
 | Dependency audit | `npm audit --audit-level=high` | Known vulnerabilities in the locked dependency tree. |
@@ -33,6 +33,14 @@ between verified behavior and remaining playtest/deployment limitations.
 - Ten visible soldiers per company order, shared health, casualties and scaled
   damage; population used **and reserved** across queues.
 - Gold mining, finite veins, refunds, blocked exits, construction and placement.
+- House-aware army caps, liquid/storage capacity, multi-vault fill/drain, retained
+  cart cargo, scout raids capped by raider capacity, stored-gold destruction and
+  last-seen amount filtering.
+- Conserved 100%/75% refunds after capacity loss, exactly-once pending-refund
+  payment through spending or new storage, storage-only debt recovery, elimination
+  cleanup, raid cooldown suppression and deterministic economy-state hashes.
+- Rendered-sprite selection, explicit-target retention, nearby auto-acquisition,
+  unreachable-order handling and route replanning across navigation changes.
 - Movement, formations, attack-move, patrol resumption, hold/stop, queued orders,
   gate behavior and route replanning after wall/gate changes.
 - Fog states, last-seen filtering, forest/rock sight blocking and shared team
@@ -58,8 +66,8 @@ between verified behavior and remaining playtest/deployment limitations.
 
 ### Benchmark (`tests/unit/benchmark.test.ts`)
 
-Cover the eight-slot config, 18-company real pre-population and population
-accounting, formation determinism, director commands, per-member
+Cover the eight-slot 160×160 config, 28-company real pre-population and House-aware
+population accounting, formation determinism, director commands, per-member
 projection/counting, strict backlog stability, long-headless AI activity and
 identical replay hashes. See **[benchmark-results.md](benchmark-results.md)**
 for measured performance, the explicit strict 60 FPS miss and long-run attrition.
@@ -74,9 +82,9 @@ symlinked `current` releases. Challenge-page tests require the local callback
 script to load before the deferred Cloudflare script, preventing a Success
 widget with no callback.
 
-### Browser (`tests/e2e/game.spec.ts`)
+### Browser (`tests/e2e`)
 
-Eight scenarios run in each browser (16 total executions when both are enabled):
+Fourteen scenarios run in each browser (28 total executions when both are enabled):
 
 1. Skirmish setup persistence, per-AI Easy/Normal/Hard selection and team presets.
 2. WebGL quick match, selection, movement order and pause.
@@ -88,10 +96,49 @@ Eight scenarios run in each browser (16 total executions when both are enabled):
    pacing by a controlled lethal attack; full AI Conquest is covered in Vitest.
 7. Real melee combat with frame-difference evidence for sword-swing rendering.
 8. A UI-built Gold Yard with frame-difference evidence for Gold Cart loading work.
+9. Rendered scout-body and company-edge selection instead of ground-center clicks.
+10. Drag-rectangle geometry at the actual cursor inside the game viewport.
+11. Rendered sprite hit testing at `deviceScaleFactor: 2`.
+12. Actual Pixi build-range bounds, a House raising the cap from 10 to 15, visible
+    Speed/Defense/Attack stats, and a real ten-member Firepot Company order.
+13. A full 3,000-capacity Treasury requiring a second Treasury, expanding capacity
+    to 4,500 and registered storage to 3,000 through the real build/place UI.
+14. Storage destruction followed by sidebar cancellation, proving a conserved
+    pending refund in both simulation state and the HUD.
 
-## Verified results
+## Current local improvement verification (unpublished)
 
-The following were run locally on Node **22.24.0**:
+The current improvement pass has **not** been committed, pushed or deployed. The
+following checks were run locally on Node **22.24.0**:
+
+- `npm run typecheck` and `npm run lint` — clean.
+- `npm test -- --reporter=dot` — **226/226 tests passed across 18 files**, including
+  deterministic replay, finite-storage conservation and the strict late-run
+  benchmark scenario.
+- `npm run build` — production client and server builds succeeded. Vite reported a
+  non-fatal chunk-size warning for the **514.19 kB** main bundle (152.94 kB gzip).
+  `dist/assets/index-CznRrFOd.js` is **514,198 bytes**, SHA-256
+  `0e8bdcaf3bdad80c0c817de24bab2ca733d03d1c1ba80abd3a556c24dd901a5e`.
+- `npm audit --audit-level=high` — **0 vulnerabilities**.
+- `shellcheck scripts/deploy.sh scripts/rollback.sh scripts/test-browsers-nixos.sh` — clean.
+- NixOS browser wrapper — **14/14 Chromium + 14/14 Firefox scenarios passed**
+  (**28/28 total**), including rendered selection, multi-company orders, animation,
+  build-range geometry, housing, finite storage and pending refunds.
+- `npx tsx scripts/headless-smoke.ts` — Normal AI defeated the idle human at tick
+  **13,342** (**667 simulated seconds**), with 5 companies trained and 3,000 gold
+  mined. This proves a complete rules route, not the 15–25 minute target against
+  an active human.
+- Headed hardware-GPU Large benchmark — **59.9307 FPS** (strict 60 FPS **miss**),
+  **16.8 ms p95**, minimum **1,101** and p5 **1,109.9** on-screen member sprites
+  in all 240 samples, and stable backlog (max 0.768, final 0.444, slope 0.003416
+  ticks/s). AI, multiple battle locations and match survival passed. The complete
+  report is `docs/benchmark-headed-result.json`, SHA-256
+  `3acfd4fe297785a154d6c20b713c6b0e669eb97ace1ad0e66f81c3515dec9523`.
+
+## Previous release verification (historical)
+
+The following results belong to the earlier published release, not the current
+unpublished improvement pass. They were run locally on Node **22.24.0**:
 
 - `npm run typecheck` — clean for client/tests and server.
 - `npm run lint` — clean.
@@ -112,7 +159,7 @@ The following were run locally on Node **22.24.0**:
   **16.8 ms p95**, minimum **1,018** and p5 **1,026.95** on-screen member sprites
   in all 240 samples, and stable backlog (max 0.776, final 0.448, slope −0.000027 ticks/s).
 
-## Production deployment verification — current improvements
+## Production deployment verification — previous AI/fog/animation release
 
 The AI, fog and animation changes were verified locally and published on GitHub in
 commit `4e85eba99e8fa27a8354a7fe8ab3c162853f171e`; CI run `53136599025` passed.
@@ -181,10 +228,12 @@ production checks; the strict CSP remains enabled.
   ally team match has not been played manually from start to finish.
 - Automated siege, elephant, patrol, minimap, multi-company and animation checks
   are not a substitute for every manual balance/feel playtest.
-- The strict 60 FPS average target was missed at **59.9574 FPS**; p95,
-  sprite-count and backlog targets passed. Software WebGL is not represented as
-  hardware performance. Long attrition eventually lowers sprite counts after the
-  measured window; this is documented rather than hidden.
+- The strict 60 FPS average target was missed at **59.9307 FPS** in the current
+  local run; p95, sprite-count and backlog targets passed. Software WebGL is not
+  represented as hardware performance. Long attrition eventually lowers sprite
+  counts after the measured window; this is documented rather than hidden.
+- The current improvement pass is **local and unpublished**. No new HTTPS,
+  Turnstile or production deployment verification has been performed or claimed.
 - Building selling is not implemented even though the data model has an
   `isSellable` flag. The Keep is not sellable, movable or rebuildable.
 - Sessions are in memory; a service restart signs browsers out and requires a

@@ -2,15 +2,15 @@
  * Handcrafted, deterministic, symmetric skirmish maps.
  *
  * Three maps ship with the game:
- * - Ember Crossing   (small,  64x64, 2 slots): a river crossed by two bridges.
- * - Hollowwood Basin (medium, 96x96, 4 slots): rocky ridges with passes around
+ * - Ember Crossing   (small,  96x96, 2 slots): a river crossed by two bridges.
+ * - Hollowwood Basin (medium, 128x128, 4 slots): rocky ridges with passes around
  *   a forested central basin with a pond.
- * - The Broken March (large, 128x128, 8 slots): a broken wall line with passes
+ * - The Broken March (large, 160x160, 8 slots): a broken wall line with passes
  *   and a central east-west corridor, plus rivers with bridges.
  *
- * Every map is built by writing one half (or one quadrant) and mirroring it,
- * so terrain, start slots and gold veins are perfectly symmetric by
- * construction. Each start has a finite base vein nearby and equal-distance
+ * Every map starts from a mirrored 64/96/128 source layout, then uses
+ * mirror-aware scaling to its final size while preserving playable starts and
+ * veins. Terrain, start slots and gold veins remain symmetric by construction. Each start has a finite base vein nearby and equal-distance
  * access to contested finite veins. `createGameMap` produces a mutable
  * per-match copy with remaining gold.
  */
@@ -159,7 +159,7 @@ function toGoldVeins(veins: readonly VeinSeed[]): GoldVein[] {
 // ---------------------------------------------------------------------------
 
 /**
- * Ember Crossing (64x64, 2 slots, mirrorVertical).
+ * Ember Crossing source layout (64x64, mirrored, then scaled to 96x96).
  * A north-south river splits the map; two four-tile-wide bridges cross it.
  * Forests and rock outcrops shape the approaches on both sides.
  */
@@ -188,9 +188,9 @@ function buildEmberCrossing(): MapDefinition {
   const startPoints = [...westStarts, ...mirrorPointsX(westStarts, width)];
 
   const westVeins: VeinSeed[] = [
-    { x: 14, y: 32, amount: 8000, contested: false },
-    { x: 24, y: 19, amount: 5000, contested: true },
-    { x: 24, y: 44, amount: 5000, contested: true },
+    { x: 14, y: 32, amount: 2400, contested: false },
+    { x: 24, y: 19, amount: 1500, contested: true },
+    { x: 24, y: 44, amount: 1500, contested: true },
   ];
   const veinSeeds = [...westVeins, ...mirrorVeinsX(westVeins, width)];
 
@@ -211,7 +211,7 @@ function buildEmberCrossing(): MapDefinition {
 }
 
 /**
- * Hollowwood Basin (96x96, 4 slots, mirrorVertical + mirrorHorizontal).
+ * Hollowwood Basin source layout (96x96, mirrored, then scaled to 128x128).
  * Rocky ridges with four-tile passes surround a central forested basin with a
  * pond. Each corner start has exactly two exits: an east pass and a south
  * pass (mirrored per quadrant).
@@ -246,8 +246,8 @@ function buildHollowwoodBasin(): MapDefinition {
   const startPoints = [...withMirrorX, ...mirrorPointsY(withMirrorX, height)];
 
   const quadrantVeins: VeinSeed[] = [
-    { x: 20, y: 20, amount: 8000, contested: false },
-    { x: 40, y: 40, amount: 6000, contested: true },
+    { x: 20, y: 20, amount: 2400, contested: false },
+    { x: 40, y: 40, amount: 1800, contested: true },
   ];
   const withMirrorXVeins = [...quadrantVeins, ...mirrorVeinsX(quadrantVeins, width)];
   const veinSeeds = [...withMirrorXVeins, ...mirrorVeinsY(withMirrorXVeins, height)];
@@ -269,7 +269,7 @@ function buildHollowwoodBasin(): MapDefinition {
 }
 
 /**
- * The Broken March (128x128, 8 slots, mirrorVertical + mirrorHorizontal).
+ * The Broken March source layout (128x128, mirrored, then scaled to 160x160).
  * Two broken wall lines with wide passes flank a central east-west corridor.
  * Rivers with bridges cross the north and south regions; the corridor itself
  * is a land bridge between the river segments.
@@ -308,10 +308,10 @@ function buildTheBrokenMarch(): MapDefinition {
   const startPoints = [...withMirrorX, ...mirrorPointsY(withMirrorX, height)];
 
   const quadrantVeins: VeinSeed[] = [
-    { x: 22, y: 22, amount: 8000, contested: false },
-    { x: 14, y: 46, amount: 8000, contested: false },
-    { x: 36, y: 36, amount: 4000, contested: true },
-    { x: 28, y: 60, amount: 4000, contested: true },
+    { x: 22, y: 22, amount: 2400, contested: false },
+    { x: 14, y: 46, amount: 2400, contested: false },
+    { x: 36, y: 36, amount: 1600, contested: true },
+    { x: 28, y: 60, amount: 1600, contested: true },
   ];
   const withMirrorXVeins = [...quadrantVeins, ...mirrorVeinsX(quadrantVeins, width)];
   const veinSeeds = [...withMirrorXVeins, ...mirrorVeinsY(withMirrorXVeins, height)];
@@ -345,26 +345,78 @@ function buildTheBrokenMarch(): MapDefinition {
 // Public registry and creation/lookup helpers.
 // ---------------------------------------------------------------------------
 
+/** Scales a handcrafted symmetric map without changing its slot ids or layout. */
+function scaleDefinition(definition: MapDefinition, width: number, height: number): MapDefinition {
+  const scaleX = width / definition.width;
+  const scaleY = height / definition.height;
+  const mirrorX = definition.symmetry.includes('mirrorVertical') || definition.symmetry.includes('rotate180');
+  const mirrorY = definition.symmetry.includes('mirrorHorizontal') || definition.symmetry.includes('rotate180');
+  const sourceX = (x: number): number => {
+    if (!mirrorX || x < width / 2) return Math.min(definition.width - 1, Math.floor(x / scaleX));
+    return definition.width - 1 - Math.min(definition.width - 1, Math.floor((width - 1 - x) / scaleX));
+  };
+  const sourceY = (y: number): number => {
+    if (!mirrorY || y < height / 2) return Math.min(definition.height - 1, Math.floor(y / scaleY));
+    return definition.height - 1 - Math.min(definition.height - 1, Math.floor((height - 1 - y) / scaleY));
+  };
+  const point = (value: Point): Point => {
+    let x = Math.round(value.x * scaleX);
+    let y = Math.round(value.y * scaleY);
+    if (mirrorX && value.x >= definition.width / 2) x = width - 1 - Math.round((definition.width - 1 - value.x) * scaleX);
+    if (mirrorY && value.y >= definition.height / 2) y = height - 1 - Math.round((definition.height - 1 - value.y) * scaleY);
+    return {
+      x: Math.max(0, Math.min(width - 1, x)),
+      y: Math.max(0, Math.min(height - 1, y)),
+    };
+  };
+  const terrain = Array.from({ length: height }, (_, y) => Array.from({ length: width }, (_, x) => (
+    definition.terrain[sourceY(y)][sourceX(x)]
+  )));
+  const startSlots = definition.startSlots.map((start) => ({ ...start, ...point(start) }));
+  const goldVeins = definition.goldVeins.map((vein) => ({ ...vein, ...point(vein) }));
+  // Keep every start footprint and resource tile readable and playable after
+  // rounding. Mirror-aware source sampling keeps these edits symmetric too.
+  for (const start of startSlots) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const x = start.x + dx;
+        const y = start.y + dy;
+        if (x >= 0 && y >= 0 && x < width && y < height) terrain[y][x] = 'grass';
+      }
+    }
+  }
+  for (const vein of goldVeins) terrain[vein.y][vein.x] = 'grass';
+  return {
+    ...definition,
+    width,
+    height,
+    terrain,
+    startSlots,
+    goldVeins,
+  };
+}
+
+function buildSizedMap(mapId: MapId): MapDefinition {
+  switch (mapId) {
+    case 'ember-crossing': return scaleDefinition(buildEmberCrossing(), 96, 96);
+    case 'hollowwood-basin': return scaleDefinition(buildHollowwoodBasin(), 128, 128);
+    case 'the-broken-march': return scaleDefinition(buildTheBrokenMarch(), 160, 160);
+  }
+}
+
 /**
  * Builds a fresh map definition from scratch. Deterministic: repeated calls
  * with the same id return deeply equal definitions.
  */
 export function buildMapDefinition(mapId: MapId): MapDefinition {
-  switch (mapId) {
-    case 'ember-crossing':
-      return buildEmberCrossing();
-    case 'hollowwood-basin':
-      return buildHollowwoodBasin();
-    case 'the-broken-march':
-      return buildTheBrokenMarch();
-  }
+  return buildSizedMap(mapId);
 }
 
 /** Immutable map definitions, keyed by map id. */
 export const MAPS: Record<MapId, MapDefinition> = {
-  'ember-crossing': buildEmberCrossing(),
-  'hollowwood-basin': buildHollowwoodBasin(),
-  'the-broken-march': buildTheBrokenMarch(),
+  'ember-crossing': buildSizedMap('ember-crossing'),
+  'hollowwood-basin': buildSizedMap('hollowwood-basin'),
+  'the-broken-march': buildSizedMap('the-broken-march'),
 };
 
 /** Returns the immutable definition of a map. */

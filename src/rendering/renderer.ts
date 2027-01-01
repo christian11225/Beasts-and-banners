@@ -46,6 +46,7 @@ export interface PlacementPreview {
   width: number;
   height: number;
   valid: boolean;
+  buildRanges?: Array<{ center: Point; radius: number }>;
 }
 
 export interface ScreenPoint {
@@ -200,8 +201,8 @@ export class GameRenderer {
     const bounds = this.container.getBoundingClientRect();
     const local = { x: clientX - bounds.left, y: clientY - bounds.top };
     const world = {
-      x: (local.x - this.camera.x) / this.camera.scale.x,
-      y: (local.y - this.camera.y) / this.camera.scale.y,
+      x: (local.x - this.world.x - this.camera.x) / this.camera.scale.x,
+      y: (local.y - this.world.y - this.camera.y) / this.camera.scale.y,
     };
     return worldToTile(world);
   }
@@ -214,16 +215,46 @@ export class GameRenderer {
     };
   }
 
+  /** Projects the interpolated, shaken position that is actually on screen. */
+  projectRenderedEntity(entity: Entity): ScreenPoint {
+    const center = entityCenter(entity);
+    const rendered = entity.kind === 'unit'
+      ? { x: lerp(entity.previousX, entity.x, this.renderAlpha), y: lerp(entity.previousY, entity.y, this.renderAlpha) }
+      : center;
+    const world = tileToWorld(rendered);
+    return {
+      x: world.x * this.camera.scale.x + this.camera.x + this.world.x,
+      y: world.y * this.camera.scale.y + this.camera.y + this.world.y,
+    };
+  }
+
   pickEntity(view: GameView, clientX: number, clientY: number): Entity | undefined {
     const bounds = this.container.getBoundingClientRect();
     const local = { x: clientX - bounds.left, y: clientY - bounds.top };
-    const entities = [...view.units, ...view.buildings].sort((a, b) => {
-      const aPoint = entityCenter(a);
-      const bPoint = entityCenter(b);
-      return bPoint.x + bPoint.y - (aPoint.x + aPoint.y) || b.id - a.id;
-    });
+    const depth = (entity: Entity): number => {
+      const center = entityCenter(entity);
+      const point = entity.kind === 'unit'
+        ? { x: lerp(entity.previousX, entity.x, this.renderAlpha), y: lerp(entity.previousY, entity.y, this.renderAlpha) }
+        : center;
+      return Math.floor((point.x + point.y) * 100) + (entity.kind === 'unit' ? 20 : 0);
+    };
+    const entities = [...view.units, ...view.buildings].sort((a, b) => depth(b) - depth(a) || b.id - a.id);
     for (const entity of entities) {
-      const projected = this.projectEntity(entity);
+      const visual = this.visuals.get(entity.id);
+      if (visual?.container.visible && visual.sprites.length > 0) {
+        // Hit the actual rendered sprite bounds, including tall anchors,
+        // formation offsets, interpolation, camera zoom and screen shake.
+        for (const sprite of [...visual.sprites].reverse()) {
+          if (!sprite.visible) continue;
+          const spriteBounds = sprite.getBounds();
+          const padding = 4;
+          if (local.x >= spriteBounds.minX - padding && local.x <= spriteBounds.maxX + padding
+            && local.y >= spriteBounds.minY - padding && local.y <= spriteBounds.maxY + padding) return entity;
+        }
+        continue;
+      }
+      // Deterministic fallback before the first render or for a culled visual.
+      const projected = this.projectRenderedEntity(entity);
       const distance = Math.hypot(projected.x - local.x, projected.y - local.y);
       const threshold = entity.kind === 'building'
         ? Math.max(28, Math.max(entity.width, entity.height) * 18 * this.camera.scale.x)
@@ -428,7 +459,9 @@ export class GameRenderer {
       this.updateEntityBody(view, entity, visual, alpha);
     }
     for (const [id, visual] of this.visuals) {
-      if (!present.has(id)) visual.container.visible = false;
+      if (present.has(id)) continue;
+      visual.container.destroy({ children: true });
+      this.visuals.delete(id);
     }
     this.cullChunks();
   }
@@ -610,6 +643,20 @@ export class GameRenderer {
   private updatePlacement(view: GameView): void {
     const graphics = this.placementGraphics;
     graphics.clear();
+    for (const range of this.placement?.buildRanges ?? []) {
+      const points: number[] = [];
+      for (let index = 0; index < 72; index += 1) {
+        const angle = index / 72 * Math.PI * 2;
+        const world = tileToWorld({
+          x: range.center.x + Math.cos(angle) * range.radius,
+          y: range.center.y + Math.sin(angle) * range.radius,
+        });
+        points.push(world.x, world.y);
+      }
+      graphics.poly(points)
+        .fill({ color: 0x7fa36b, alpha: 0.055 })
+        .stroke({ color: 0xb9d9a7, width: 2, alpha: 0.72 });
+    }
     if (this.hover) {
       const point = clampPoint(view.map, { x: Math.round(this.hover.x), y: Math.round(this.hover.y) });
       tilePolygon(graphics, point.x, point.y);

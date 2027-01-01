@@ -11,7 +11,7 @@ import {
 import { formationDestinations, inBounds } from './geometry';
 import { assignOrder, clearOrders, makeOrder, weaponCanTarget } from './movement';
 import type { RulesRegistry } from './rules';
-import { getBuilding, getEntity } from './state';
+import { buildingCenter, getBuilding, getEntity } from './state';
 import type { CommandResult, GameCommand, GameState, Point, UnitEntity } from './types';
 import { areEnemies, canSeeEntity, isTileExplored } from './visibility';
 
@@ -68,10 +68,14 @@ export function issueCommand(state: GameState, registry: RulesRegistry, command:
         return weapon && weaponCanTarget(state, registry, weapon, target);
       });
       if (capable.length === 0) return fail('The selected units cannot attack this target type.');
-      const destinations = formationDestinations(target.kind === 'building' ? { x: target.x, y: target.y } : target, units.length);
+      const targetPoint = target.kind === 'building' ? buildingCenter(target) : target;
+      const destinations = formationDestinations(targetPoint, units.length);
       units.forEach((unit, index) => {
-        if (capable.includes(unit)) assignOrder(state, unit, makeOrder(state, 'attack', undefined, target.id), command.queued);
-        else assignOrder(state, unit, makeOrder(state, 'move', destinations[index]), command.queued);
+        if (capable.includes(unit)) {
+          // Keep a last-seen point from the moment the order is issued, also
+          // when this attack is queued and activates after vision is lost.
+          assignOrder(state, unit, makeOrder(state, 'attack', targetPoint, target.id), command.queued);
+        } else assignOrder(state, unit, makeOrder(state, 'move', destinations[index]), command.queued);
       });
       return ok();
     }
@@ -94,6 +98,7 @@ export function issueCommand(state: GameState, registry: RulesRegistry, command:
       if (command.veinId !== undefined) {
         const vein = state.map.goldVeins.find((candidate) => candidate.id === command.veinId);
         if (!vein || !isTileExplored(state, command.playerId, vein)) return fail('That gold vein is not explored.');
+        if (vein.amount <= 0) return fail('That gold vein is depleted. Choose another vein.');
       }
       if (command.yardId !== undefined) {
         const yard = getBuilding(state, command.yardId);

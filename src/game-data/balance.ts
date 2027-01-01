@@ -21,8 +21,14 @@ export const BALANCE = {
     scouts: 1,
   },
 
-  /** Fixed combat population cap per player (no houses). Gold carts cost 0. */
-  populationCap: 20,
+  /** Base combat population per player. Active Houses raise it up to the max. */
+  populationCap: 10,
+  maxPopulationCap: 30,
+  housingPopulationBonus: 5,
+
+  /** Liquid gold capacity before overflow moves into active storage buildings. */
+  liquidGoldCapacity: 1500,
+  storageCapacityPerBuilding: 1500,
 
   /** Visible soldiers in every regular infantry/ranged/cavalry company order. */
   companySize: 10,
@@ -49,12 +55,12 @@ export const BALANCE = {
     replacementPrice: 100,
     /** Free carts included when a Gold Yard completes. */
     includedWithGoldYard: 1,
-    /** Gold carried per trip. */
-    cargoCapacity: 150,
+    /** Gold carried per trip. Smaller loads make expansion and raiding matter. */
+    cargoCapacity: 75,
     /** Ticks spent harvesting at a vein per trip. */
-    harvestTicks: 60,
+    harvestTicks: 100,
     /** Ticks spent unloading at a Gold Yard per trip. */
-    unloadTicks: 30,
+    unloadTicks: 40,
   },
 
   /** Fixed queue limits; reservations are checked across every queue. */
@@ -91,15 +97,15 @@ export const BALANCE = {
  * small defensive force and Normal/Hard cannot endlessly queue an army.
  */
 export const AI_BALANCE = {
-  thinkTicks: { easy: 90, normal: 45, hard: 25 },
-  productionTicks: { easy: 360, normal: 240, hard: 180 },
-  initialProductionTicks: { easy: 600, normal: 300, hard: 180 },
-  attackTicks: { easy: 1800, normal: 720, hard: 480 },
-  initialAttackTicks: { easy: 1800, normal: 600, hard: 300 },
-  armyThreshold: { easy: 2, normal: 4, hard: 3 },
-  populationCap: { easy: 6, normal: 12, hard: 16 },
+  thinkTicks: { easy: 90, normal: 35, hard: 25 },
+  productionTicks: { easy: 360, normal: 200, hard: 180 },
+  initialProductionTicks: { easy: 600, normal: 240, hard: 180 },
+  attackTicks: { easy: 1800, normal: 600, hard: 480 },
+  initialAttackTicks: { easy: 1800, normal: 450, hard: 300 },
+  armyThreshold: { easy: 2, normal: 3, hard: 3 },
+  populationCap: { easy: 6, normal: 14, hard: 16 },
   maxQueuedOrders: { easy: 1, normal: 2, hard: 3 },
-  attackGroupSize: { easy: 1, normal: 5, hard: 7 },
+  attackGroupSize: { easy: 1, normal: 6, hard: 7 },
   easy: {
     raidRangeTiles: 14,
     defenseLeashTiles: 6,

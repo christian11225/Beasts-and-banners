@@ -71,6 +71,8 @@ export type BuildingRole =
   | 'heavyProduction'
   | 'siegeProduction'
   | 'expansion'
+  | 'housing'
+  | 'storage'
   | 'lightTower'
   | 'heavyTower'
   | 'wall'
@@ -96,6 +98,7 @@ export type UnitId =
   | 'scout-rider'
   | 'siege-ram'
   | 'field-trebuchet'
+  | 'firepot-company'
   | 'axe-mob'
   | 'hook-spears'
   | 'ash-slingers'
@@ -103,6 +106,7 @@ export type UnitId =
   | 'wolf-scout'
   | 'stone-golem'
   | 'ironjaw-ram'
+  | 'marrow-ogre'
   | 'grove-blades'
   | 'thorn-wardens'
   | 'longbow-company'
@@ -110,6 +114,7 @@ export type UnitId =
   | 'glade-scout'
   | 'war-elephant'
   | 'thorn-ballista'
+  | 'briar-colossus'
   | 'gold-cart'
   | 'spoils-cart'
   | 'gold-wain';
@@ -134,6 +139,12 @@ export type BuildingId =
   | 'outpost'
   | 'war-post'
   | 'watchpost'
+  | 'house'
+  | 'bone-hut'
+  | 'grove-home'
+  | 'treasury'
+  | 'spoils-hoard'
+  | 'gold-vault'
   | 'arrow-tower'
   | 'spike-tower'
   | 'thorn-tower'
@@ -184,6 +195,8 @@ export interface WeaponDefinition {
   canFireWhileMoving: boolean;
   /** Splash radius in tiles (0 means single-target damage). */
   splashRadiusTiles: number;
+  /** Optional storage raid damage, used by scout weapons instead of HP damage. */
+  storageRaidAmount?: number;
 }
 
 /** Data-driven definition of a single unit type. */
@@ -269,8 +282,12 @@ export interface BuildingDefinition {
   isRepairable: boolean;
   /** Whether this building can be sold. The Keep is never sellable. */
   isSellable: boolean;
-  /** Free Gold Carts included when the building completes (Gold Yard: 1). */
+  /** Free Gold Carts included when the first Gold Yard completes. */
   includedHarvesters: number;
+  /** Army places added while this building is active (Houses). */
+  populationBonus: number;
+  /** Gold reserve capacity added while this building is active (Storage). */
+  storageCapacity: number;
   /** Flavor text shown in the tooltip after the generated stats. */
   tooltip: string;
   strongAgainst: readonly CounterRef[];
@@ -386,7 +403,9 @@ export const BUILDING_ROLE_LABELS: Record<BuildingRole, string> = {
   basicProduction: 'Basic production buildings',
   heavyProduction: 'Heavy production buildings',
   siegeProduction: 'Siege production buildings',
-  expansion: 'Outposts',
+  expansion: 'Forward base camps',
+  housing: 'Housing',
+  storage: 'Gold storage',
   lightTower: 'Light towers',
   heavyTower: 'Heavy towers',
   wall: 'Walls',

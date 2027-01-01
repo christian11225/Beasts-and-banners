@@ -4,6 +4,8 @@ export interface PathGrid {
   width: number;
   height: number;
   isPassable(x: number, y: number): boolean;
+  /** True when destructible structures, rather than terrain alone, block tiles. */
+  hasDynamicBlockers?: boolean;
 }
 
 interface HeapNode {
@@ -90,7 +92,12 @@ export function nearestPassable(grid: PathGrid, point: Point, maximumRadius = 10
 }
 
 /** A* for one tactical entity, never for individual company members. */
-export function findPath(grid: PathGrid, startPoint: Point, goalPoint: Point, maximumNodes = 6000): Point[] {
+export function findPath(
+  grid: PathGrid,
+  startPoint: Point,
+  goalPoint: Point,
+  maximumNodes = Math.max(6000, grid.width * grid.height),
+): Point[] {
   const start = nearestPassable(grid, startPoint, 3);
   const goal = nearestPassable(grid, goalPoint);
   if (!start || !goal) return [];

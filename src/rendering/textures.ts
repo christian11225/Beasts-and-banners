@@ -233,6 +233,20 @@ export function buildingTexture(rules: BuildingRules, player: Pick<PlayerState, 
       polygon(context, [[40, 94 - height], [64, 70 - height], [88, 94 - height], [64, 104 - height]], player.color);
       rectangle(context, 58, 66, 12, 28, '#2d3431');
       if (rules.role === 'heavyTower') line(context, [[30, 40], [96, 40]], palette.accent, 4);
+    } else if (rules.role === 'housing') {
+      rectangle(context, 35, 58, 58, 38, palette.metal);
+      polygon(context, [[27, 60], [64, 30], [101, 60]], player.color);
+      rectangle(context, 57, 72, 16, 24, '#302a23');
+      rectangle(context, 78, 34, 10, 22, '#655b4d');
+      ellipse(context, 46, 76, 6, 6, '#e2bd58');
+    } else if (rules.role === 'storage') {
+      rectangle(context, 30, 48, 68, 50, '#596059');
+      polygon(context, [[30, 48], [64, 30], [98, 48]], '#858b7d');
+      rectangle(context, 52, 62, 24, 36, '#303733');
+      for (const x of [58, 66, 74]) rectangle(context, x, 64, 3, 32, '#b49a67');
+      ellipse(context, 43, 88, 8, 5, '#e2bd58');
+      ellipse(context, 85, 88, 8, 5, '#f0d47a');
+      rectangle(context, 59, 40, 10, 8, '#d7b56d');
     } else if (rules.role === 'outpost') {
       rectangle(context, 50, 45, 28, 55, '#6d5a40');
       polygon(context, [[42, 48], [64, 24], [86, 48]], palette.cloth);

@@ -2,6 +2,7 @@ import { AI_BALANCE } from '../game-data/balance';
 import { issueCommand } from './commands';
 import { autoPlaceAiBuilding, hasActiveRole, productionBlockReason } from './economy';
 import { distance, distanceSquared, tileIndex } from './geometry';
+import { getArmyLimit, getFreeGoldCapacity } from './progression';
 import type { BuildingRole, RulesRegistry, UnitRole, UnitRules } from './rules';
 import { buildingCenter, entityPoint, getBuilding } from './state';
 import type { BuildingEntity, Entity, GameState, GameView, PlayerState, Point, UnitEntity } from './types';
@@ -18,8 +19,9 @@ function queuedRole(state: GameState, registry: RulesRegistry, player: PlayerSta
   return player.buildQueue.some((order) => registry.getBuilding(order.buildingTypeId)?.role === role);
 }
 
-function ensureBuilding(state: GameState, registry: RulesRegistry, player: PlayerState, role: BuildingRole, reserve = 0): boolean {
-  if (ownBuildings(state, player.id, role, registry).length > 0 || queuedRole(state, registry, player, role)) return false;
+function ensureBuilding(state: GameState, registry: RulesRegistry, player: PlayerState, role: BuildingRole, reserve = 0, allowMultiple = false): boolean {
+  if (queuedRole(state, registry, player, role)) return false;
+  if (!allowMultiple && ownBuildings(state, player.id, role, registry).length > 0) return false;
   const definition = registry.buildingsForFaction(player.faction).find((building) => building.role === role);
   if (!definition || player.gold < definition.cost + reserve) return false;
   const building = ownBuildings(state, player.id, 'keep', registry)[0];
@@ -139,6 +141,26 @@ function scoutingDestination(view: GameView, player: PlayerState, scout: UnitEnt
   return best ?? { x: Math.floor(center.x), y: Math.floor(center.y) };
 }
 
+function tryStorageRaid(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
+  if (player.difficulty === 'easy') return;
+  const targets = visibleEnemies(state, view, player).filter((entity) => (
+    entity.kind === 'building'
+    && registry.getBuilding(entity.typeId)?.role === 'storage'
+    && entity.storedGold > 0
+  ));
+  if (targets.length === 0) return;
+  const scout = state.units.find((unit) => (
+    unit.ownerId === player.id
+    && registry.getUnit(unit.typeId)?.role === 'scout'
+    && unit.orders.length === 0
+  ));
+  if (!scout) return;
+  const target = nearestEntity(scout, targets);
+  if (target) issueCommand(state, registry, {
+    type: 'attack', playerId: player.id, unitIds: [scout.id], targetId: target.id,
+  });
+}
+
 function tryScout(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
   if (state.tick < player.ai.nextScoutTick) return;
   const interval = AI_BALANCE.thinkTicks[player.difficulty] * (player.difficulty === 'easy' ? 6 : 4);
@@ -161,6 +183,14 @@ function reserveGold(state: GameState, registry: RulesRegistry, player: PlayerSt
     const barracks = registry.buildingsForFaction(player.faction).find((building) => building.role === 'barracks');
     reserve += barracks?.cost ?? 180;
   }
+  const effectiveArmyLimit = getArmyLimit(state, registry, player.id);
+  if (effectiveArmyLimit < AI_BALANCE.populationCap[player.difficulty]
+    && militaryPopulation(state, registry, player.id) >= effectiveArmyLimit - 1) {
+    reserve += registry.buildingsForFaction(player.faction).find((building) => building.role === 'housing')?.cost ?? 100;
+  }
+  if (getFreeGoldCapacity(state, registry, player.id) <= 300) {
+    reserve += registry.buildingsForFaction(player.faction).find((building) => building.role === 'storage')?.cost ?? 225;
+  }
   return reserve;
 }
 
@@ -176,6 +206,23 @@ function tryEconomy(state: GameState, registry: RulesRegistry, player: PlayerSta
   }
   if (ownBuildings(state, player.id, 'barracks', registry).length === 0 && !queuedRole(state, registry, player, 'barracks')) {
     return ensureBuilding(state, registry, player, 'barracks');
+  }
+  if (getFreeGoldCapacity(state, registry, player.id) <= 300) {
+    return ensureBuilding(state, registry, player, 'storage', 0, true);
+  }
+  return false;
+}
+
+function advancedRoleNeeded(
+  player: PlayerState,
+  role: BuildingRole,
+  armySize: number,
+  visibleWalls: boolean,
+): boolean {
+  if (player.difficulty === 'easy') return false;
+  if (role === 'heavy') return armySize >= 2;
+  if (role === 'siegeWorkshop') {
+    return armySize >= 2 || (player.difficulty === 'hard' && visibleWalls);
   }
   return false;
 }
@@ -195,20 +242,34 @@ function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: G
     return;
   }
 
+  const effectiveArmyLimit = getArmyLimit(state, registry, player.id);
+  const desiredArmyLimit = Math.min(AI_BALANCE.populationCap[player.difficulty], registry.balance.maxArmyLimit);
+  if (effectiveArmyLimit < desiredArmyLimit
+    && militaryPopulation(state, registry, player.id) >= Math.min(effectiveArmyLimit, desiredArmyLimit) - 1) {
+    ensureBuilding(state, registry, player, 'housing', reserve, true);
+  }
+
   const armySize = militaryUnits(state, registry, player.id).length;
   const visibleWalls = visibleEnemies(state, view, player).some((building) => {
     const role = registry.getBuilding(building.typeId)?.role;
     return building.kind === 'building' && (role === 'wall' || role === 'gate');
   });
-  if ((player.difficulty === 'hard' && visibleWalls) || armySize >= 3) {
-    ensureBuilding(state, registry, player, 'siegeWorkshop', reserve + 120);
+  const advancedRoles: BuildingRole[] = ['siegeWorkshop', 'heavy'];
+  // Do not spend the advanced-tech reserve on expansion while a required
+  // production building is missing or still being constructed.
+  const advancedCommitment = advancedRoles.some((role) => (
+    advancedRoleNeeded(player, role, armySize, visibleWalls)
+    && !hasActiveRole(state, registry, player.id, role)
+  ));
+  if (advancedRoleNeeded(player, 'siegeWorkshop', armySize, visibleWalls)) {
+    ensureBuilding(state, registry, player, 'siegeWorkshop', reserve);
   }
-  if (armySize >= 2) {
-    ensureBuilding(state, registry, player, 'heavy', reserve + 180);
+  if (advancedRoleNeeded(player, 'heavy', armySize, visibleWalls)) {
+    ensureBuilding(state, registry, player, 'heavy', reserve);
   }
   const outposts = ownBuildings(state, player.id, 'outpost', registry).length;
-  if (outposts === 0 && !queuedRole(state, registry, player, 'outpost') && player.gold >= 500 + reserve) {
-    ensureBuilding(state, registry, player, 'outpost', reserve);
+  if (!advancedCommitment && outposts < 3 && !queuedRole(state, registry, player, 'outpost') && player.gold >= 450 + reserve) {
+    ensureBuilding(state, registry, player, 'outpost', reserve, true);
   }
 }
 
@@ -237,24 +298,29 @@ function unitScore(state: GameState, registry: RulesRegistry, view: GameView, pl
 function tryProduction(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): boolean {
   if (state.tick < AI_BALANCE.initialProductionTicks[player.difficulty]) return false;
   if (state.tick < player.ai.nextProductionTick) return false;
-  if (militaryOrders(state, registry, player.id).length >= AI_BALANCE.maxQueuedOrders[player.difficulty]) return false;
+  const queuedMilitaryOrders = militaryOrders(state, registry, player.id);
+  if (queuedMilitaryOrders.length >= AI_BALANCE.maxQueuedOrders[player.difficulty]) return false;
 
   const producers = ownBuildings(state, player.id, undefined, registry).filter((building) => building.queue.length < registry.balance.maxProductionQueue);
   const armySize = militaryUnits(state, registry, player.id).length;
+  const rotationArmySize = armySize + queuedMilitaryOrders.length;
   const advancedRoles: BuildingRole[] = player.difficulty === 'easy' ? [] : ['heavy', 'siegeWorkshop'];
   let reserve = reserveGold(state, registry, player);
-  const advancedArmyThreshold = player.difficulty === 'easy' ? 5 : player.difficulty === 'hard' ? 2 : 3;
-  if (armySize >= advancedArmyThreshold) {
-    for (const role of advancedRoles) {
-      if (hasActiveRole(state, registry, player.id, role) || queuedRole(state, registry, player, role)) continue;
-      reserve += registry.buildingsForFaction(player.faction).find((building) => building.role === role)?.cost ?? 0;
-    }
+  const visibleWalls = visibleEnemies(state, view, player).some((building) => {
+    if (building.kind !== 'building') return false;
+    const role = registry.getBuilding(building.typeId)?.role;
+    return role === 'wall' || role === 'gate';
+  });
+  for (const role of advancedRoles) {
+    if (!advancedRoleNeeded(player, role, armySize, visibleWalls)) continue;
+    if (hasActiveRole(state, registry, player.id, role) || queuedRole(state, registry, player, role)) continue;
+    reserve += registry.buildingsForFaction(player.faction).find((building) => building.role === role)?.cost ?? 0;
   }
   const advancedProduction = advancedRoles.some((role) => (
     hasActiveRole(state, registry, player.id, role) || queuedRole(state, registry, player, role)
   ));
   const population = militaryPopulation(state, registry, player.id);
-  const populationCap = AI_BALANCE.populationCap[player.difficulty];
+  const populationCap = Math.min(AI_BALANCE.populationCap[player.difficulty], getArmyLimit(state, registry, player.id));
   // Reserve places before the cap is reached, so a capped army can still
   // contain advanced units instead of filling every slot with basic infantry.
   const advancedReserve = advancedProduction ? (player.difficulty === 'hard' ? 3 : 2) : 0;
@@ -263,13 +329,16 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
     : [
       ['infantry'],
       ['ranged'],
-      ['siege', 'beast', 'infantry'],
+      ['siege'],
       ['cavalry', 'beast'],
     ];
-  const preferredRoles = rotation[armySize % rotation.length];
+  const preferredRoles = rotation[rotationArmySize % rotation.length];
   const candidates = registry.unitsForFaction(player.faction)
     .filter((unit) => !unit.canHarvest && unit.role !== 'scout')
     .filter((unit) => player.difficulty !== 'easy' || unit.role === 'infantry' || unit.role === 'ranged')
+    // Normal and Hard save for the current rotation slot instead of spending
+    // every income batch on a cheaper basic company outside that slot.
+    .filter((unit) => player.difficulty === 'easy' || preferredRoles.includes(unit.role))
     .filter((unit) => {
       const projected = population + unit.population;
       if (projected > populationCap) return false;
@@ -281,7 +350,12 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
       unit,
       score: unitScore(state, registry, view, player, unit) + (preferredRoles.includes(unit.role) ? 4 : 0),
     }))
-    .sort((a, b) => b.score - a.score || a.unit.cost - b.unit.cost || a.unit.id.localeCompare(b.unit.id));
+    .sort((a, b) => (
+      (player.difficulty === 'easy' ? 0 : preferredRoles.indexOf(a.unit.role) - preferredRoles.indexOf(b.unit.role))
+      || b.score - a.score
+      || a.unit.cost - b.unit.cost
+      || a.unit.id.localeCompare(b.unit.id)
+    ));
   for (const candidate of candidates.slice(0, 4)) {
     const producer = producers
       .filter((building) => registry.getBuilding(building.typeId)?.role === candidate.unit.producer)
@@ -428,7 +502,7 @@ function placementPreference(state: GameState, registry: RulesRegistry, view: Ga
   const keep = ownBuildings(state, player.id, 'keep', registry)[0];
   if (!keep) return undefined;
   const center = buildingCenter(keep);
-  const vein = view.map.goldVeins.filter((candidate) => candidate.amount !== 0)
+  const vein = view.map.goldVeins.filter((candidate) => candidate.amount > 0)
     .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0];
   if (!vein) return undefined;
   const length = Math.max(0.001, distance(center, vein));
@@ -451,6 +525,7 @@ function runAiPlayer(state: GameState, registry: RulesRegistry, player: PlayerSt
   tryAdvancedBuildings(state, registry, view, player);
   const defending = tryDefense(state, registry, view, player);
   tryProduction(state, registry, view, player);
+  tryStorageRaid(state, registry, view, player);
   tryScout(state, registry, view, player);
   if (!defending && !tryAlliedAssist(state, registry, view, player)) tryAttack(state, registry, view, player);
 }

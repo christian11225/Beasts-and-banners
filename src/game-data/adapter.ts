@@ -41,6 +41,8 @@ const ROLE_MAP: Record<DataBuildingRole, BuildingRole> = {
   heavyProduction: 'heavy',
   siegeProduction: 'siegeWorkshop',
   expansion: 'outpost',
+  housing: 'housing',
+  storage: 'storage',
   lightTower: 'lightTower',
   heavyTower: 'heavyTower',
   wall: 'wall',
@@ -78,6 +80,7 @@ function mapWeapon(weapon: WeaponDefinition): WeaponRules {
     damageType: weapon.damageType,
     armorMultipliers: { ...BALANCE.damageTypeVsArmor[weapon.damageType] } as Partial<Record<DamageArmor, number>>,
     splashRadius: weapon.splashRadiusTiles,
+    storageRaidAmount: weapon.storageRaidAmount,
   };
 }
 
@@ -114,6 +117,7 @@ function mapUnit(definition: UnitDefinition): UnitRules {
     requiresRoles: definition.requiresRoles.map(mapRole),
     weapon: definition.weapon ? mapWeapon(definition.weapon) : undefined,
     canHarvest: definition.isHarvester,
+    cargoCapacity: definition.cargoCapacity,
   };
 }
 
@@ -136,6 +140,9 @@ function mapBuilding(definition: BuildingDefinition): BuildingRules {
     weapon: definition.weapon ? mapWeapon(definition.weapon) : undefined,
     blocksMovement: definition.blocksMovement,
     damageArmor: definition.armorClass,
+    includedHarvesters: definition.includedHarvesters,
+    populationBonus: definition.populationBonus,
+    storageCapacity: definition.storageCapacity,
   };
 }
 
@@ -183,6 +190,8 @@ export function createGameRegistry(): RulesRegistry {
       ticksPerSecond: BALANCE.ticksPerSecond,
       startGold: BALANCE.startingGold,
       armyLimit: BALANCE.populationCap,
+      maxArmyLimit: BALANCE.maxPopulationCap,
+      liquidGoldCapacity: BALANCE.liquidGoldCapacity,
       cartCapacity: BALANCE.goldCart.cargoCapacity,
       cartLoadTicks: BALANCE.goldCart.harvestTicks,
       cartUnloadTicks: BALANCE.goldCart.unloadTicks,

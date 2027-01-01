@@ -13,6 +13,12 @@ import type {
   UnitEntity,
 } from './types';
 
+function centerOf(entity: Entity): Point {
+  return entity.kind === 'building'
+    ? { x: entity.x + (entity.width - 1) / 2, y: entity.y + (entity.height - 1) / 2 }
+    : entity;
+}
+
 function blocksSightTerrain(state: GameState, x: number, y: number): boolean {
   if (x < 0 || y < 0 || x >= state.map.width || y >= state.map.height) return true;
   const terrain = state.map.terrain[tileIndex(state.map, x, y)];
@@ -81,7 +87,7 @@ export function recomputeVisibility(state: GameState, registry: RulesRegistry, f
     if (!owner || owner.eliminated || !building.active) continue;
     const rules = registry.getBuilding(building.typeId);
     const sight = sightRange(registry, building.typeId, owner.faction, rules?.sight ?? 6);
-    markCircle(state, owner, building, sight);
+    markCircle(state, owner, centerOf(building), sight);
   }
 }
 
@@ -107,7 +113,7 @@ export function canSeeEntity(state: GameState, playerId: number, entity: Entity)
   const viewer = state.players[playerId];
   const owner = state.players[entity.ownerId];
   if (!viewer || !owner) return false;
-  return isTileVisible(state, playerId, entity);
+  return isTileVisible(state, playerId, centerOf(entity));
 }
 
 function publicPlayer(player: PlayerState): PublicPlayer {
@@ -173,6 +179,7 @@ function filteredBuilding(state: GameState, viewer: PlayerState, building: Build
     gateOpen: undefined,
     gateOpenTicks: undefined,
     repairActive: undefined,
+    storedGold: 0,
     active: false,
     lastSeen: true,
   };
@@ -203,9 +210,9 @@ export function getGameView(state: GameState, playerId: number): GameView {
     .filter((unit) => unit.ownerId === playerId || isTileVisible(state, playerId, unit))
     .map((unit) => filteredUnit(state, viewer, unit));
   const buildings = state.buildings
-    .filter((building) => building.ownerId === playerId || isTileExplored(state, playerId, building))
+    .filter((building) => building.ownerId === playerId || isTileExplored(state, playerId, centerOf(building)))
     .map((building) => {
-      const visible = building.ownerId === playerId || isTileVisible(state, playerId, building);
+      const visible = building.ownerId === playerId || isTileVisible(state, playerId, centerOf(building));
       if (!visible && building.ownerId !== playerId) lastSeen.add(building.id);
       return filteredBuilding(state, viewer, building, visible);
     });

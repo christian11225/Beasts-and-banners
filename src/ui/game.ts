@@ -1,6 +1,7 @@
 import { BUILDINGS, UNITS, getBuildingTooltip, getUnitTooltip } from '../game-data/index';
 import type { BuildingId, UnitId } from '../game-data/types';
 import { buildBlockReason, productionBlockReason, validatePlacement } from '../simulation/economy';
+import { getArmyLimit, getFreeGoldCapacity, getLiquidGold, getRefundReserve, getStoredGold, getTotalGoldCapacity } from '../simulation/progression';
 import type { RulesRegistry } from '../simulation/rules';
 import { Simulation } from '../simulation/simulation';
 import type { CommandResult, GameCommand, GameEvent, GameView, Point, SimulationMap, SkirmishConfig } from '../simulation/types';
@@ -187,18 +188,17 @@ export class GameSession {
     return `<div class="game-screen">
       <header class="topbar">
         <div class="brand-small">Beasts &amp; Banners</div>
-        <div class="resource"><span class="resource-icon">◆</span><div><small>Gold</small><strong id="gold-value">0</strong></div></div>
-        <div class="resource"><span class="resource-icon">♟</span><div><small>Army places</small><strong id="population-value">0 / 20</strong></div></div>
+        <div class="resource"><span class="resource-icon">◆</span><div><small>Gold · <span id="gold-storage-value">0 stored</span></small><strong id="gold-value">0</strong></div></div>
+        <div class="resource"><span class="resource-icon">♟</span><div><small>Army places</small><strong id="population-value">0 / 10</strong></div></div>
         <div class="resource"><div><small>Match time</small><strong id="time-value">00:00</strong></div></div>
         <div class="topbar-spacer"></div>
         <div class="team-badge"><span class="team-emblem" style="background:${color}">${escapeHtml(emblem)}</span><span>${escapeHtml(name)}<br><small class="muted">${escapeHtml(factionName)}</small></span></div>
         <label class="volume-control">Volume <input id="volume-slider" type="range" min="0" max="1" step="0.05" value="${this.settings.volume}"></label>
         <button class="icon-button" id="pause-button" title="Pause (Esc)">Ⅱ</button>
       </header>
-      <div class="game-viewport" id="game-viewport"></div>
+      <div class="game-viewport" id="game-viewport"><div class="selection-box" id="selection-box"></div></div>
       <div class="notifications" id="notifications" aria-live="polite"></div>
       <div class="placement-hint hidden" id="placement-hint"></div>
-      <div class="selection-box" id="selection-box"></div>
       <details class="quick-start"><summary>Quick Start</summary><div>Build a <strong>Gold Yard</strong> and place it near your Keep. Its cart harvests automatically. Build a <strong>Barracks</strong>, train companies, and scout with your rider. Right click to move or attack; A + click attacks while moving.</div></details>
       <div class="control-groups" id="control-groups">${Array.from({ length: 9 }, (_, index) => `<button class="icon-button" data-group="${index + 1}" title="Click to recall; Shift+click to assign; double-click to center">${index + 1}</button>`).join('')}</div>
       <div class="minimap-wrap"><canvas class="minimap" id="minimap" width="176" height="176"></canvas><div class="minimap-label">The Stonewild</div></div>
@@ -300,12 +300,26 @@ export class GameSession {
   private updateHud(force = false): void {
     const view = this.simulation.getView(this.viewPlayerId);
     const player = view.player;
+    const armyLimit = getArmyLimit(this.simulation.state, this.registry, player.id);
+    const storedGold = getStoredGold(this.simulation.state, this.registry, player.id);
+    const goldCapacity = getTotalGoldCapacity(this.simulation.state, this.registry, player.id);
+    const refundReserve = getRefundReserve(this.simulation.state, this.registry, player.id);
+    const pendingRefund = player.pendingRefund;
+    const freeGoldCapacity = getFreeGoldCapacity(this.simulation.state, this.registry, player.id);
     this.root.querySelector('#gold-value')!.textContent = formatGold(player.gold);
-    this.root.querySelector('#population-value')!.textContent = `${player.usedPopulation} / ${this.registry.balance.armyLimit}  (+${player.reservedPopulation} reserved)`;
+    this.root.querySelector<HTMLElement>('#gold-value')!.title = `${formatGold(getLiquidGold(this.simulation.state, this.registry, player.id))} liquid gold${refundReserve > 0 ? ` · ${formatGold(refundReserve)} reserved for refunds` : ''}${pendingRefund > 0 ? ` · ${formatGold(pendingRefund)} pending refund` : ''}`;
+    const storageLabel = this.root.querySelector('#gold-storage-value')!;
+    storageLabel.textContent = pendingRefund > 0
+      ? `${formatGold(pendingRefund)} refund pending · ${formatGold(storedGold)} stored`
+      : freeGoldCapacity <= 0
+        ? `FULL · ${formatGold(storedGold)} stored${refundReserve > 0 ? ' · refunds reserved' : ''}`
+        : `${formatGold(storedGold)} stored · ${formatGold(freeGoldCapacity)} free`;
+    storageLabel.classList.toggle('storage-full', freeGoldCapacity <= 0 || pendingRefund > 0);
+    this.root.querySelector('#population-value')!.textContent = `${player.usedPopulation} / ${armyLimit}  (+${player.reservedPopulation} reserved)`;
     this.root.querySelector('#time-value')!.textContent = formatTime(view.tick, this.registry.balance.ticksPerSecond);
     this.renderSelection(view);
     const signature = [
-      this.activeTab, this.selectedProducerId, player.gold, player.usedPopulation, player.reservedPopulation,
+      this.activeTab, this.selectedProducerId, player.gold, pendingRefund, storedGold, goldCapacity, refundReserve, armyLimit, player.usedPopulation, player.reservedPopulation,
       player.buildQueue.map((order) => `${order.id}:${order.status}:${Math.ceil(order.remainingTicks / 20)}`).join(','),
       view.buildings.filter((building) => building.ownerId === player.id).map((building) => `${building.id}:${building.queue.length}:${building.queue[0]?.remainingTicks ?? 0}`).join(','),
       [...this.selected].join(','), this.mode, this.sidebarDirty, force,
@@ -341,7 +355,7 @@ export class GameSession {
       }).join('')}</div>
       <div class="sidebar-section-title"><h2>Walls & Gates</h2><small>direct placement</small></div>
       <div class="command-grid">${passages.map((building) => `<button class="command-button" data-action="passage" data-id="${building.id}" title="${escapeHtml(buildingTooltip(building.id, building.description))}"><strong>${escapeHtml(building.name)}</strong><small>${building.cost} gold / segment</small><span class="muted" style="font-size:10px">${building.role === 'wall' ? 'Drag a straight line' : 'Click one tile'}</span></button>`).join('')}</div>
-      <p class="empty-state">Build inside the visible range of your own Keeps and Outposts. Allied vision does not grant building rights.</p>`;
+      <p class="empty-state">Place inside visible territory and the shown Keep/Base Camp ranges. Houses add 5 army places; each storage building adds 1,500 gold capacity. Allied vision grants no building rights.</p>`;
   }
 
   private renderTrainTab(view: GameView): void {
@@ -369,7 +383,11 @@ export class GameSession {
       <div class="command-grid">${units.map((unit) => {
         const reason = productionBlockReason(this.simulation.state, this.registry, player.id, producer.id, unit.id);
         const count = producer.queue.filter((order) => order.unitTypeId === unit.id).length;
-        return `<button class="command-button" data-action="train" data-id="${unit.id}" title="${escapeHtml(unitTooltip(unit.id, `${unit.description} ${unit.counter}`))}"><strong>${escapeHtml(unit.name)}</strong><small>${unit.cost} gold · ${unit.members > 1 ? `${unit.members} soldiers` : '1 unit'}</small><span class="muted" style="font-size:10px">${escapeHtml(reason ?? `${unit.population} army place${unit.population === 1 ? '' : 's'}`)}</span>${count > 0 ? `<span class="queue-count">${count}</span>` : ''}</button>`;
+        const attack = unit.weapon
+          ? `${unit.weapon.damage} / ${(unit.weapon.attackTicks / this.registry.balance.ticksPerSecond).toFixed(1)}s · range ${unit.weapon.range}`
+          : 'None';
+        const stats = `Speed ${unit.speed} · Defense ${unit.damageArmor ?? 'light'} ${unit.maxHealth} HP · Attack ${attack}`;
+        return `<button class="command-button" data-action="train" data-id="${unit.id}" title="${escapeHtml(unitTooltip(unit.id, `${unit.description} ${unit.counter}`))}"><strong>${escapeHtml(unit.name)}</strong><small>${unit.cost} gold · ${unit.members > 1 ? `${unit.members} soldiers` : '1 unit'}</small><span class="unit-stats">${escapeHtml(stats)}</span><span class="muted" style="font-size:10px">${escapeHtml(reason ?? `${unit.population} army place${unit.population === 1 ? '' : 's'}`)}</span>${count > 0 ? `<span class="queue-count">${count}</span>` : ''}</button>`;
       }).join('')}</div>
       <div class="sidebar-section-title"><h2>Production Queue</h2><small>75% after start</small></div>
       <div class="queue-list">${producer.queue.map((order) => `<div class="queue-item"><span>${escapeHtml(this.registry.getUnit(order.unitTypeId)?.name ?? order.unitTypeId)}</span><button data-action="cancel-production" data-building="${producer.id}" data-order="${order.id}">Cancel</button><div class="mini-progress"><span style="width:${(1 - order.remainingTicks / order.totalTicks) * 100}%"></span></div></div>`).join('') || '<div class="empty-state">No orders. One click trains one full company.</div>'}</div>
@@ -409,7 +427,11 @@ export class GameSession {
     const building = entities.find((entity) => entity.kind === 'building');
     const firstUnit = units[0];
     const orders = firstUnit?.orders.map((order) => order.type).join(' → ') || 'Idle';
-    const summaryHtml = `<strong>${units.length} unit${units.length === 1 ? '' : 's'} selected</strong><br>${units.reduce((sum, unit) => sum + unit.members, 0)} visible soldiers<br>Orders: ${escapeHtml(orders)}${building ? `<br><br><strong>${escapeHtml(this.registry.getBuilding(building.typeId)?.name ?? building.typeId)}</strong><br>${escapeHtml(this.registry.getBuilding(building.typeId)?.description ?? '')}` : ''}<div class="order-buttons"><button class="secondary-button" data-order-action="stop">Stop</button><button class="secondary-button" data-order-action="hold">Hold</button><button class="secondary-button" data-order-action="attackMove">Attack Move</button><button class="secondary-button" data-order-action="patrol">Patrol</button></div>`;
+    const buildingRules = building ? this.registry.getBuilding(building.typeId) : undefined;
+    const storageDetail = building && buildingRules?.role === 'storage'
+      ? `<br>Stored gold: ${building.lastSeen && building.ownerId !== view.player.id ? '?' : `${formatGold(building.storedGold)} / ${buildingRules.storageCapacity}`}`
+      : '';
+    const summaryHtml = `<strong>${units.length} unit${units.length === 1 ? '' : 's'} selected</strong><br>${units.reduce((sum, unit) => sum + unit.members, 0)} visible soldiers<br>Orders: ${escapeHtml(orders)}${building ? `<br><br><strong>${escapeHtml(buildingRules?.name ?? building.typeId)}</strong>${storageDetail}<br>${escapeHtml(buildingRules?.description ?? '')}` : ''}<div class="order-buttons"><button class="secondary-button" data-order-action="stop">Stop</button><button class="secondary-button" data-order-action="hold">Hold</button><button class="secondary-button" data-order-action="attackMove">Attack Move</button><button class="secondary-button" data-order-action="patrol">Patrol</button></div>`;
     if (summaryHtml !== this.selectionSummaryHtml) {
       this.selectionSummaryHtml = summaryHtml;
       this.selectionSummary.innerHTML = summaryHtml;
@@ -589,7 +611,7 @@ export class GameSession {
     const bounds = this.viewport.getBoundingClientRect();
     const ids = view.units.filter((unit) => {
       if (unit.ownerId !== view.player.id || unit.typeId !== entity.typeId) return false;
-      const point = this.renderer.projectEntity(unit);
+      const point = this.renderer.projectRenderedEntity(unit);
       return point.x >= 0 && point.y >= 0 && point.x <= bounds.width && point.y <= bounds.height;
     }).map((unit) => unit.id);
     this.selected = new Set(ids);
@@ -622,8 +644,16 @@ export class GameSession {
       }
     }
     const vein = view.map.goldVeins.find((candidate) => Math.hypot(candidate.x - point.x, candidate.y - point.y) < 1);
-    if (vein && unitIds.some((id) => this.registry.getUnit(view.units.find((unit) => unit.id === id)?.typeId ?? '')?.canHarvest)) {
-      this.issue({ type: 'harvest', playerId: this.humanId, unitIds, veinId: vein.id, queued: event.shiftKey });
+    const hasCart = unitIds.some((id) => this.registry.getUnit(view.units.find((unit) => unit.id === id)?.typeId ?? '')?.canHarvest);
+    if (vein && hasCart) {
+      if (vein.amount <= 0) {
+        this.notify(
+          vein.amount === 0 ? 'That gold vein is depleted. Expand to a new vein.' : 'That is only a last-seen vein marker. Scout it again before assigning a cart.',
+          'error',
+        );
+      } else {
+        this.issue({ type: 'harvest', playerId: this.humanId, unitIds, veinId: vein.id, queued: event.shiftKey });
+      }
       return;
     }
     this.issueGroupOrder('move', point, event.shiftKey);
@@ -666,7 +696,7 @@ export class GameSession {
     const maximumY = Math.max(drag.startY, drag.currentY);
     const ids = view.units.filter((unit) => {
       if (unit.ownerId !== view.player.id) return false;
-      const point = this.renderer.projectEntity(unit);
+      const point = this.renderer.projectRenderedEntity(unit);
       return point.x >= minimumX && point.x <= maximumX && point.y >= minimumY && point.y <= maximumY;
     }).map((unit) => unit.id);
     if (!drag.shift) this.selected.clear();
@@ -837,6 +867,18 @@ export class GameSession {
     return { points };
   }
 
+  private buildRanges(view: GameView): Array<{ center: Point; radius: number }> {
+    return view.buildings.flatMap((building) => {
+      if (building.ownerId !== view.player.id || !building.active || building.constructionRemaining > 0) return [];
+      const rules = this.registry.getBuilding(building.typeId);
+      if (!rules || rules.buildRadius <= 0) return [];
+      return [{
+        center: { x: building.x + (building.width - 1) / 2, y: building.y + (building.height - 1) / 2 },
+        radius: rules.buildRadius,
+      }];
+    });
+  }
+
   private updatePlacementPreview(): void {
     if (!this.hover || this.mode === 'none' || this.mode === 'attackMove' || this.mode === 'patrol') {
       this.renderer.setPlacement(undefined);
@@ -850,7 +892,7 @@ export class GameSession {
       if (order && rules) {
         const point = { x: Math.round(this.hover.x - (rules.width - 1) / 2), y: Math.round(this.hover.y - (rules.height - 1) / 2) };
         const reason = validatePlacement(this.simulation.state, this.registry, view.player.id, rules, point);
-        preview = { points: [point], width: rules.width, height: rules.height, valid: !reason };
+        preview = { points: [point], width: rules.width, height: rules.height, valid: !reason, buildRanges: this.buildRanges(view) };
         this.placementHint.textContent = `${rules.name} · ${rules.cost} gold${reason ? ` · ${reason}` : ' · Click to place'}`;
       }
     } else if ((this.mode === 'wall' || this.mode === 'gate') && this.passageType) {
@@ -863,7 +905,7 @@ export class GameSession {
       for (const point of points) reason ??= validatePlacement(this.simulation.state, this.registry, view.player.id, rules, point) ?? undefined;
       const total = rules.cost * points.length;
       if (view.player.gold < total) reason ??= `Not enough gold (${total} required).`;
-      preview = { points, width: rules.width, height: rules.height, valid: !reason };
+      preview = { points, width: rules.width, height: rules.height, valid: !reason, buildRanges: this.buildRanges(view) };
       this.placementHint.textContent = `${rules.name} · ${points.length} segment${points.length === 1 ? '' : 's'} · ${total} gold${reason ? ` · ${reason}` : ' · Release to build'}`;
     }
     this.renderer.setPlacement(preview);

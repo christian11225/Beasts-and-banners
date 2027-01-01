@@ -1,7 +1,7 @@
 import type { FactionId } from './types';
 
 export type UnitRole = 'infantry' | 'ranged' | 'cavalry' | 'scout' | 'siege' | 'beast' | 'economy';
-export type BuildingRole = 'keep' | 'goldYard' | 'barracks' | 'heavy' | 'siegeWorkshop' | 'outpost' | 'lightTower' | 'heavyTower' | 'wall' | 'gate';
+export type BuildingRole = 'keep' | 'goldYard' | 'barracks' | 'heavy' | 'siegeWorkshop' | 'outpost' | 'housing' | 'storage' | 'lightTower' | 'heavyTower' | 'wall' | 'gate';
 export type ArmorClass =
   | 'light' | 'armored' | 'cavalry' | 'beast' | 'siege' | 'structure' | 'wall' | 'gate'
   | 'lightInfantry' | 'heavyInfantry' | 'spearInfantry' | 'rangedInfantry'
@@ -24,6 +24,8 @@ export interface WeaponRules {
   damageType?: DamageType;
   armorMultipliers?: Partial<Record<DamageArmor, number>>;
   splashRadius?: number;
+  /** Gold stolen per attack when this weapon raids an active storage building. */
+  storageRaidAmount?: number;
 }
 
 export interface UnitRules {
@@ -51,6 +53,7 @@ export interface UnitRules {
   requiresRoles?: BuildingRole[];
   weapon?: WeaponRules;
   canHarvest?: boolean;
+  cargoCapacity?: number;
 }
 
 export interface BuildingRules {
@@ -72,6 +75,9 @@ export interface BuildingRules {
   weapon?: WeaponRules;
   blocksMovement: boolean;
   damageArmor?: DamageArmor;
+  includedHarvesters: number;
+  populationBonus: number;
+  storageCapacity: number;
 }
 
 export interface FactionRules {
@@ -89,7 +95,10 @@ export interface FactionRules {
 export interface BalanceRules {
   ticksPerSecond: number;
   startGold: number;
+  /** Base army places before active Houses. */
   armyLimit: number;
+  maxArmyLimit: number;
+  liquidGoldCapacity: number;
   cartCapacity: number;
   cartLoadTicks: number;
   cartUnloadTicks: number;

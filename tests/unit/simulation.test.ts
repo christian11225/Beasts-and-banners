@@ -177,6 +177,8 @@ describe('fog of war and information filtering', () => {
   it('shows enemy units only in current vision and buildings only as last seen when vision is lost', () => {
     const simulation = createTestSimulation();
     const enemyScout = simulation.state.units.find((unit) => unit.ownerId === 1 && unit.maxMembers === 1)!;
+    enemyScout.x = 15; enemyScout.y = 15;
+    recomputeVisibility(simulation.state, simulation.registry, true);
     expect(simulation.getView(0).units.some((unit) => unit.id === enemyScout.id)).toBe(false);
     enemyScout.x = 6; enemyScout.y = 8;
     recomputeVisibility(simulation.state, simulation.registry, true);

@@ -55,6 +55,9 @@ test('skirmish setup persists per-AI difficulty and supports team presets', asyn
   await page.click('#skirmish-button');
   await expect(page.getByRole('heading', { name: 'Skirmish Setup' })).toBeVisible();
   await expect(page.locator('.map-card')).toHaveCount(3);
+  await expect(page.locator('[data-map="ember-crossing"]')).toContainText('96×96');
+  await expect(page.locator('[data-map="hollowwood-basin"]')).toContainText('128×128');
+  await expect(page.locator('[data-map="the-broken-march"]')).toContainText('160×160');
 
   const difficulty = page.locator('[data-row="1"][data-row-field="difficulty"]');
   await expect(difficulty).toBeEnabled();
@@ -89,7 +92,7 @@ test('quick match renders WebGL, selects a company, issues an order and pauses t
   await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1000);
   await expect(page.locator('#gold-value')).toHaveText('700');
-  await expect(page.locator('#population-value')).toContainText('2 / 20');
+  await expect(page.locator('#population-value')).toContainText('2 / 10');
   await expect(page.locator('.selection-card').first()).toContainText('Shieldguard');
   await page.screenshot({ path: testInfo.outputPath('quick-match.png'), fullPage: true });
 
@@ -191,14 +194,14 @@ test('commands multiple companies through the canvas and recalls a control group
     const renderer = session['renderer'];
     const bounds = session['viewport'].getBoundingClientRect();
     return session.simulation.state.units.filter((unit) => unit.ownerId === 0).map((unit) => {
-      const point = renderer.projectEntity(unit);
+      const point = renderer.projectRenderedEntity(unit);
       return { id: unit.id, typeId: unit.typeId, x: bounds.left + point.x, y: bounds.top + point.y };
     });
   });
   const scout = points.find((point) => point.typeId === 'scout-rider');
   if (!scout) throw new Error('Starting Scout Rider is missing');
   await page.keyboard.down('Shift');
-  await page.mouse.click(scout.x, scout.y);
+  await page.mouse.click(scout.x - 15, scout.y - 25);
   await page.keyboard.up('Shift');
   await expect(page.locator('#selection-summary')).toContainText('2 units selected');
 

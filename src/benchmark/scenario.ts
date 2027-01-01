@@ -1,53 +1,45 @@
 /**
  * Benchmark scenario: "The Broken March — Eight-Slot Mega-Battle".
  *
- * REQUIREMENTS THIS SCENARIO IS BUILT TO MEET
- * - Large map, all eight slots active: The Broken March (128x128, 8 slots),
- *   4v4 (team 0 = human + 3 hard AI allies, team 1 = 4 hard AI enemies).
- * - Real, active AI: every AI slot runs the normal updateAi Hard profile
- *   (think every 25 ticks, attack orders every 480 ticks), with no benchmark-
- *   only AI buffs, stat changes or disabled production.
- * - At least 1,000 visible soldier sprites simultaneously in the benchmark
- *   view at normal zoom (camera.scale = 1).
- * - Battles in multiple locations and changing routes, driven by the AI and
- *   by a benchmark director that issues realistic orders for the human slot
- *   through the same public command API the UI uses.
+ * - Large 160x160 map, all eight slots active in a 4v4. Team 0 is the human
+ *   plus three Hard AI allies; team 1 is four Hard AI opponents.
+ * - Every AI slot runs the normal updateAi Hard profile. There are no AI
+ *   stat, vision, income, production-speed or population bonuses.
+ * - Real weapons, pathfinding, fog of war, production and public commands
+ *   drive battles in multiple locations and changing routes.
+ * - The measured view uses normal zoom (camera.scale = 1) and counts actual
+ *   per-member sprites strictly inside the viewport, never margin sprites.
  *
- * DELIBERATELY PRE-POPULATED SETUP (documented, reproducible)
- * Natural 8-player economies plateau near ~1,000 soldiers spread over the
- * whole 128x128 map, which cannot put 1,000 sprites on one screen. This
- * scenario therefore pre-populates the match at tick 0 through the public
- * `spawnUnit` API: every player receives 18 additional real ten-member
- * companies (normal stats, normal population accounting: 18 extra + 1 initial
- * company + 1 scout = 20 of the 20 population cap, with reinforcement after
- * casualties) placed in two central battle zones in the Broken March
- * corridor. That is 8 x 18 = 144 pre-placed companies = 1,440 central
- * soldiers at tick 0, plus the 8 initial companies (80 soldiers) that remain
- * at their distant base keeps and are NOT counted as on-screen unless they
- * actually march into view. No sprite counter is incremented directly, no
- * sprites are hidden or merged, no game file is modified, and the AI receives
- * no benchmark-only speed or stat modifier. From tick 0 on, everything runs through the normal
- * simulation: real weapons, real pathfinding, real fog of war with shared
- * team vision, real production and reinforcement.
+ * DELIBERATE LOAD FIXTURE — NOT A NATURAL-ECONOMY BENCHMARK
+ * Natural eight-player economies do not reliably put 1,000 soldiers on one
+ * screen. At tick 0 this reproducible load fixture therefore gives every
+ * player four placement-validated, active Houses and 28 additional real
+ * ten-member companies through createBuilding/spawnUnit. The Houses are a
+ * documented setup grant: they are not paid for or queued, so this scenario
+ * must not be used to draw economy or match-balance conclusions. Population
+ * accounting is real: 28 extra companies + the initial company + scout use
+ * all 30 places. That is 224 extra companies / 2,240 central soldiers, plus
+ * 80 soldiers in the initial base companies.
  *
- * The two battle zones sit in the central corridor at the wall passes and
- * both fit on one 1920x1080 screen at zoom 1:
- * - Zone A "West Pass"  center (53, 64): team 0 players 0,1 (west side) vs
- *   team 1 players 4,5 (east side).
- * - Zone B "East Pass"  center (75, 64): team 1 players 6,7 (west side) vs
- *   team 0 players 2,3 (east side). The sides are flipped relative to zone A
- *   so the two zones do not fight each other across the gap; each zone is an
- *   independent 36v36 company battle, and the human (player 0, team 0) sees
- *   both through shared team vision.
+ * Companies begin with Hold Position orders issued through the public command
+ * API. This symmetric reserve stance prevents every pre-placed company from
+ * suiciding into the first contact; normal Hard AI and the human director can
+ * replace those orders with their ordinary attack groups. It is scenario
+ * setup, not an AI combat or production modifier. No sprite counter is
+ * incremented directly, no sprites are hidden or merged, and no unit stats
+ * are changed. From tick 0 onward the normal simulation runs unchanged.
  *
- * Opposing sides start ~4 tiles apart, inside company sight range (6), so
- * the battle starts immediately and the AI always has visible local targets
- * (it never marches the pre-placed companies away to distant enemy starts).
+ * The zones are centered at (66,80) and (94,80), with two players and 56
+ * companies per side in an 8-column by 7-row formation. Opposing front lines
+ * start four tiles apart. Zone A is players 0,1 versus 4,5; zone B is players
+ * 6,7 versus 2,3. Shared team vision lets the human view both battles.
  */
 
+import { issueCommand } from '../simulation/commands';
 import { validatePlacement } from '../simulation/economy';
+import { getArmyLimit } from '../simulation/progression';
 import type { BuildingRules, RulesRegistry } from '../simulation/rules';
-import { buildingCenter, spawnUnit } from '../simulation/state';
+import { buildingCenter, createBuilding, spawnUnit } from '../simulation/state';
 import type { Simulation } from '../simulation/simulation';
 import { recomputeVisibility } from '../simulation/visibility';
 import type {
@@ -60,10 +52,14 @@ import type {
 } from '../simulation/types';
 
 export const BENCHMARK_MAP_ID = 'the-broken-march' as const;
+/** Center of the 160x160 Broken March and its central east-west corridor. */
+export const BENCHMARK_CAMERA_CENTER: Point = { x: 80, y: 80 };
 /** Fixed seed: the scenario is fully reproducible. */
 export const BENCHMARK_SEED = 0x5eed1234;
 /** Additional ten-member companies spawned per player at tick 0. */
-export const EXTRA_COMPANIES_PER_PLAYER = 18;
+export const EXTRA_COMPANIES_PER_PLAYER = 28;
+/** Four active Houses raise the normal base cap from 10 to 30 for this setup. */
+export const BENCHMARK_HOUSES_PER_PLAYER = 4;
 /** Hard requirement from the benchmark brief. */
 export const MIN_VISIBLE_SOLDIER_SPRITES = 1000;
 /** Measurement window after warmup. */
@@ -83,8 +79,8 @@ export interface BenchmarkZone {
 }
 
 export const BENCHMARK_ZONES: BenchmarkZone[] = [
-  { id: 'zone-a', name: 'West Pass', center: { x: 53, y: 64 }, westPlayers: [0, 1], eastPlayers: [4, 5] },
-  { id: 'zone-b', name: 'East Pass', center: { x: 75, y: 64 }, westPlayers: [6, 7], eastPlayers: [2, 3] },
+  { id: 'zone-a', name: 'West Pass', center: { x: 66, y: 80 }, westPlayers: [0, 1], eastPlayers: [4, 5] },
+  { id: 'zone-b', name: 'East Pass', center: { x: 94, y: 80 }, westPlayers: [6, 7], eastPlayers: [2, 3] },
 ];
 
 /** Default benchmark viewport: a 1920x1080 window minus the game chrome. */
@@ -129,28 +125,57 @@ export interface PopulateReport {
 
 /**
  * Deterministic formation slot for one company of one player inside a zone.
- * Each side of a zone holds two players x 18 companies = 36 companies in a
- * 9 column x 4 row grid (each player a compact 4.5x4 block); the two sides
- * face each other across a ~4 tile gap (inside sight range 6, so the battle
- * starts immediately).
+ * Each side of a zone holds two players x 28 companies = 56 companies in an
+ * 8-column x 7-row grid. The two sides face each other across a four-tile
+ * gap (inside company sight range, so the battle starts immediately).
  */
 export function formationPoint(zone: BenchmarkZone, side: 'west' | 'east', playerIndex: number, companyIndex: number): Point {
-  const position = playerIndex * EXTRA_COMPANIES_PER_PLAYER + companyIndex; // 0..35 per side
-  const column = Math.floor(position / 4); // 0..8
-  const row = position % 4; // 0..3
+  // Interleave the two players in each seven-row column. Contiguous player
+  // blocks would put the second player far from the opposing line, outside
+  // sight and outside the measured battle.
+  const position = companyIndex * 2 + playerIndex; // 0..55 per side
+  const column = Math.floor(position / 7); // 0..7
+  const row = position % 7; // 0..6
   const direction = side === 'west' ? -1 : 1;
   return {
-    x: zone.center.x + direction * (2 + column * 1.4),
-    y: zone.center.y - 3 + row * 2,
+    x: zone.center.x + direction * (2 + column * 1.2),
+    y: zone.center.y - 3 + row,
   };
 }
 
+/** Places real, active Houses near each Keep using the normal placement rules. */
+function placeBenchmarkHouses(state: GameState, registry: RulesRegistry, player: PlayerState): void {
+  const definition = registry.buildingsForFaction(player.faction).find((building) => building.role === 'housing');
+  if (!definition) throw new Error(`No housing defined for faction ${player.faction}`);
+  for (let index = 0; index < BENCHMARK_HOUSES_PER_PLAYER; index += 1) {
+    let spot: Point | undefined;
+    for (let ring = 2; ring <= 14 && !spot; ring += 1) {
+      for (let dy = -ring; dy <= ring && !spot; dy += 1) {
+        for (let dx = -ring; dx <= ring; dx += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+          const point = {
+            x: Math.round(player.start.x + dx - (definition.width - 1) / 2),
+            y: Math.round(player.start.y + dy - (definition.height - 1) / 2),
+          };
+          if (!validatePlacement(state, registry, player.id, definition, point)) {
+            spot = point;
+            break;
+          }
+        }
+      }
+    }
+    if (!spot) throw new Error(`No valid benchmark House placement for player ${player.id}`);
+    createBuilding(state, registry, player.id, definition.id, spot);
+  }
+}
+
 /**
- * Spawns the 18 extra companies per player at tick 0 via the public
+ * Spawns the 28 extra companies per player at tick 0 via the public
  * spawnUnit API (normal stats, countPopulation = true). Must be called
  * before the first simulation tick for full reproducibility.
  */
 export function populateBenchmarkScenario(state: GameState, registry: RulesRegistry): PopulateReport {
+  for (const player of state.players) placeBenchmarkHouses(state, registry, player);
   const perPlayer: PopulateReport['perPlayer'] = [];
   let companiesSpawned = 0;
   let soldiersAdded = 0;
@@ -162,6 +187,10 @@ export function populateBenchmarkScenario(state: GameState, registry: RulesRegis
         if (!player) throw new Error(`Benchmark zone references unknown player ${playerId}`);
         const companyId = basicCompanyId(registry, player.faction);
         const rules = registry.getUnit(companyId)!;
+        const requiredPopulation = player.usedPopulation + EXTRA_COMPANIES_PER_PLAYER * rules.population;
+        if (getArmyLimit(state, registry, playerId) < requiredPopulation) {
+          throw new Error(`Benchmark Houses do not provide enough population for player ${playerId}`);
+        }
         let spawned = 0;
         for (let companyIndex = 0; companyIndex < EXTRA_COMPANIES_PER_PLAYER; companyIndex += 1) {
           const point = formationPoint(zone, side, playerIndex, companyIndex);
@@ -173,6 +202,17 @@ export function populateBenchmarkScenario(state: GameState, registry: RulesRegis
         perPlayer.push({ playerId, zoneId: zone.id, side, companies: spawned, soldiers: spawned * rules.members });
       });
     }
+  }
+  // Start the pre-placed companies in a defensive reserve stance. Normal AI
+  // and director orders can replace these holds through the same public
+  // command API; this keeps the benchmark from committing every reserve at
+  // once while leaving production, stats, fog and combat untouched.
+  for (const player of state.players) {
+    const companyIds = state.units
+      .filter((unit) => unit.ownerId === player.id && unit.maxMembers > 1)
+      .map((unit) => unit.id);
+    const result = issueCommand(state, registry, { type: 'hold', playerId: player.id, unitIds: companyIds });
+    if (!result.ok) throw new Error(`Could not set benchmark reserve stance for player ${player.id}: ${result.reason}`);
   }
   const totalCompanies = state.units.filter((unit) => unit.maxMembers > 1).length;
   const totalSoldiers = state.units.reduce((sum, unit) => sum + (unit.maxMembers > 1 ? unit.members : 0), 0);
@@ -189,21 +229,22 @@ export function populateBenchmarkScenario(state: GameState, registry: RulesRegis
 const DIRECTOR_THINK_TICKS = 30;
 const DIRECTOR_ORDER_TICKS = 150;
 const DIRECTOR_RETREAT_TICKS = 60;
+const DIRECTOR_GROUP_SIZE = 7;
 
 /**
  * Waypoints for the human main body, all inside the default 1628x874 viewport
- * when the camera is centered on (64, 64) at zoom 1, so rotating orders
+ * when the camera is centered on (80, 80) at zoom 1, so rotating orders
  * change routes without pushing the army off the measured screen.
  */
 export const DIRECTOR_WAYPOINTS: Point[] = [
-  { x: 53, y: 61 },
-  { x: 64, y: 64 },
-  { x: 75, y: 61 },
-  { x: 75, y: 67 },
-  { x: 64, y: 64 },
-  { x: 53, y: 67 },
-  { x: 45, y: 64 },
-  { x: 83, y: 64 },
+  { x: 66, y: 76 },
+  { x: 80, y: 80 },
+  { x: 94, y: 76 },
+  { x: 94, y: 84 },
+  { x: 80, y: 80 },
+  { x: 66, y: 84 },
+  { x: 60, y: 80 },
+  { x: 100, y: 80 },
 ];
 
 export interface DirectorStats {
@@ -213,6 +254,7 @@ export interface DirectorStats {
   buildingsPlaced: number;
   unitsTrained: number;
   retreats: number;
+  largestRetreatGroup: number;
 }
 
 /**
@@ -222,8 +264,9 @@ export interface DirectorStats {
  * - builds a Gold Yard and Barracks near the Keep and places them with the
  *   normal placement validation,
  * - trains Gold Carts and companies up to the normal population cap,
- * - rotates attack-move orders across waypoints in both battle zones
- *   (changing routes, sustained battles in multiple locations),
+ * - rotates attack-move orders for a seven-company group across waypoints
+ *   in both battle zones (changing routes, sustained battles in multiple
+ *   locations) while the remaining companies keep their reserve stance,
  * - pulls badly damaged companies out of contact to preserve them
  *   (realistic wounded-retreat micro; units do not heal),
  * - defends the Keep when enemies come near.
@@ -237,6 +280,7 @@ export class BenchmarkDirector {
     buildingsPlaced: 0,
     unitsTrained: 0,
     retreats: 0,
+    largestRetreatGroup: 0,
   };
   private lastThinkTick = -1;
   private lastOrderTick = -100000;
@@ -329,7 +373,7 @@ export class BenchmarkDirector {
     if (barracks.length === 0) return;
     const companyId = basicCompanyId(registry, player.faction);
     const company = registry.getUnit(companyId)!;
-    if (player.usedPopulation + player.reservedPopulation + company.population > registry.balance.armyLimit) return;
+    if (player.usedPopulation + player.reservedPopulation + company.population > getArmyLimit(state, registry, player.id)) return;
     if (player.gold < company.cost + 60) return;
     const producer = barracks.sort((a, b) => a.queue.length - b.queue.length || a.id - b.id)[0];
     if (this.issue(simulation, { type: 'trainUnit', playerId: player.id, buildingId: producer.id, unitTypeId: companyId })) {
@@ -368,7 +412,7 @@ export class BenchmarkDirector {
     });
   }
 
-  /** Pulls companies below 50% members out of contact to a rear rally point. */
+  /** Pulls up to seven of the most wounded companies back per retreat cycle. */
   private retreatWounded(simulation: Simulation, registry: RulesRegistry, player: PlayerState): void {
     const state = simulation.state;
     const keep = this.ownBuildings(state, player.id).find((building) => registry.getBuilding(building.typeId)?.role === 'keep');
@@ -376,12 +420,13 @@ export class BenchmarkDirector {
     const home = buildingCenter(keep);
     const wounded = this.militaryUnits(state, registry, player.id).filter(
       (unit) => unit.maxMembers > 1 && unit.members <= unit.maxMembers / 2 && Math.hypot(unit.x - home.x, unit.y - home.y) > 12,
-    );
+    ).sort((a, b) => a.members - b.members || a.id - b.id).slice(0, DIRECTOR_GROUP_SIZE);
     if (wounded.length === 0) return;
     // Rally behind the human's zone-A line, still inside the measured viewport.
-    const rally = { x: 42, y: 64 };
+    const rally = { x: 60, y: 80 };
     if (this.issue(simulation, { type: 'move', playerId: player.id, unitIds: wounded.map((unit) => unit.id), point: rally })) {
       this.stats.retreats += wounded.length;
+      this.stats.largestRetreatGroup = Math.max(this.stats.largestRetreatGroup, wounded.length);
     }
   }
 
@@ -399,7 +444,7 @@ export class BenchmarkDirector {
     const homeGuard = new Set(byDistance.slice(0, 2).map((unit) => unit.id));
     const marching = army.filter(
       (unit) => !homeGuard.has(unit.id) && unit.members > unit.maxMembers / 2,
-    );
+    ).slice(0, DIRECTOR_GROUP_SIZE);
     if (marching.length === 0) return;
     const waypoint = DIRECTOR_WAYPOINTS[this.waypointIndex % DIRECTOR_WAYPOINTS.length];
     this.waypointIndex += 1;

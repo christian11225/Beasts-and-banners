@@ -186,6 +186,7 @@ kbd { background: #111511; border: 1px solid #656858; border-bottom-width: 2px; 
 .resource-icon { color: var(--gold-bright); font-size: 18px; }
 .resource strong { font-variant-numeric: tabular-nums; }
 .resource small { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; }
+.resource small .storage-full, .resource small.storage-full { color: var(--red); font-weight: 700; }
 .topbar-spacer { flex: 1; }
 .team-badge { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .team-emblem { width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,0.5); clip-path: polygon(50% 0, 100% 22%, 88% 100%, 12% 100%, 0 22%); color: white; font-weight: 800; }
@@ -227,6 +228,7 @@ kbd { background: #111511; border: 1px solid #656858; border-bottom-width: 2px; 
 .command-button.active { border-color: var(--gold-bright); background: #494531; }
 .command-button strong { display: block; font-size: 12px; line-height: 1.25; }
 .command-button small { display: block; color: var(--gold); margin-top: 5px; font-size: 11px; }
+.command-button .unit-stats { display: block; color: #d8d5c7; margin-top: 5px; font-size: 10px; line-height: 1.4; }
 .command-button .hotkey { position: absolute; top: 5px; right: 6px; color: var(--muted); font-size: 10px; }
 .command-button .progress { position: absolute; inset: auto 0 0; height: 3px; background: #111; }
 .command-button .progress > span { display: block; height: 100%; background: var(--gold); }

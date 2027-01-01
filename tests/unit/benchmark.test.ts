@@ -18,6 +18,8 @@ import {
   worldToTile,
 } from '../../src/benchmark/metrics';
 import {
+  BENCHMARK_CAMERA_CENTER,
+  BENCHMARK_HOUSES_PER_PLAYER,
   BENCHMARK_MAP_ID,
   BENCHMARK_SEED,
   BENCHMARK_ZONES,
@@ -29,6 +31,7 @@ import {
   MIN_VISIBLE_SOLDIER_SPRITES,
   populateBenchmarkScenario,
 } from '../../src/benchmark/scenario';
+import { getArmyLimit } from '../../src/simulation/progression';
 import { Simulation } from '../../src/simulation/simulation';
 import { validateSkirmishConfig } from '../../src/simulation/state';
 
@@ -41,6 +44,8 @@ describe('benchmark scenario config', () => {
   it('uses the Large map with all eight slots, one human and two teams of four', () => {
     const map = toSimulationMap(BENCHMARK_MAP_ID);
     expect(map.size).toBe('large');
+    expect(map.width).toBe(160);
+    expect(map.height).toBe(160);
     expect(map.starts).toHaveLength(8);
     const config = createBenchmarkConfig();
     expect(config.mapId).toBe('the-broken-march');
@@ -75,21 +80,29 @@ describe('benchmark scenario config', () => {
 });
 
 describe('benchmark pre-population (deliberate, documented)', () => {
-  it('spawns 18 extra real companies per player at tick 0 with normal population accounting', () => {
+  it('spawns 28 extra real companies per player at tick 0 with normal population accounting', () => {
     const simulation = createBenchmarkSimulation();
     const registry = simulation.registry;
     const report = populateBenchmarkScenario(simulation.state, registry);
-    expect(EXTRA_COMPANIES_PER_PLAYER).toBe(18);
+    expect(EXTRA_COMPANIES_PER_PLAYER).toBe(28);
+    expect(BENCHMARK_HOUSES_PER_PLAYER).toBe(4);
     expect(report.companiesSpawned).toBe(8 * EXTRA_COMPANIES_PER_PLAYER);
     expect(report.soldiersAdded).toBe(8 * EXTRA_COMPANIES_PER_PLAYER * 10);
     expect(report.totalCompanies).toBe(8 * (EXTRA_COMPANIES_PER_PLAYER + 1));
     expect(report.totalSoldiers).toBe(8 * (EXTRA_COMPANIES_PER_PLAYER + 1) * 10);
-    // 18 extra + 1 initial company + 1 scout = 20 of the 20 population cap.
+    // 28 extra + 1 initial company + 1 scout = 30 places with four Houses.
     for (const player of simulation.state.players) {
       expect(player.usedPopulation).toBe(EXTRA_COMPANIES_PER_PLAYER + 2);
-      expect(player.usedPopulation).toBeLessThanOrEqual(registry.balance.armyLimit);
+      expect(getArmyLimit(simulation.state, registry, player.id)).toBe(30);
+      expect(player.usedPopulation).toBeLessThanOrEqual(getArmyLimit(simulation.state, registry, player.id));
+      const houses = simulation.state.buildings.filter((building) => (
+        building.ownerId === player.id && registry.getBuilding(building.typeId)?.role === 'housing'
+      ));
+      expect(houses).toHaveLength(BENCHMARK_HOUSES_PER_PLAYER);
+      expect(houses.every((building) => building.active && building.constructionRemaining === 0)).toBe(true);
       const companies = simulation.state.units.filter((unit) => unit.ownerId === player.id && unit.maxMembers > 1);
       expect(companies).toHaveLength(EXTRA_COMPANIES_PER_PLAYER + 1);
+      expect(companies.every((company) => company.orders[0]?.type === 'hold')).toBe(true);
       for (const company of companies) {
         expect(company.members).toBe(10);
         expect(company.maxHealth).toBeGreaterThan(0);
@@ -128,9 +141,9 @@ describe('benchmark pre-population (deliberate, documented)', () => {
       for (let companyIndex = 0; companyIndex < EXTRA_COMPANIES_PER_PLAYER; companyIndex += 1) {
         const point = formationPoint(zone, 'west', playerIndex, companyIndex);
         expect(point.x).toBeGreaterThanOrEqual(0);
-        expect(point.x).toBeLessThan(128);
+        expect(point.x).toBeLessThan(160);
         expect(point.y).toBeGreaterThanOrEqual(0);
-        expect(point.y).toBeLessThan(128);
+        expect(point.y).toBeLessThan(160);
       }
     }
   });
@@ -164,6 +177,8 @@ describe('benchmark director', () => {
     }
     expect(director.stats.ordersIssued).toBeGreaterThan(0);
     expect(director.stats.rejectedOrders).toBe(0);
+    expect(director.stats.largestRetreatGroup).toBeGreaterThan(0);
+    expect(director.stats.largestRetreatGroup).toBeLessThanOrEqual(7);
     expect(simulation.state.status).toBe('playing');
     expect(simulation.state.players[0].eliminated).toBe(false);
   });
@@ -190,23 +205,23 @@ describe('benchmark metrics', () => {
     const simulation = createBenchmarkSimulation();
     populateBenchmarkScenario(simulation.state, simulation.registry);
     const view = simulation.getView(0);
-    const central = countSprites(view, { center: { x: 64, y: 64 }, zoom: 1, viewport: DEFAULT_VIEWPORT });
-    // Tick 0: the central zones hold 1,440 pre-placed soldiers; fog and screen
-    // edges hide some, but the strict per-member count must be substantial.
-    expect(central.memberSprites).toBeGreaterThanOrEqual(700);
+    const central = countSprites(view, { center: BENCHMARK_CAMERA_CENTER, zoom: 1, viewport: DEFAULT_VIEWPORT });
+    // Tick 0: the central zones hold 2,240 pre-placed soldiers; fog and screen
+    // edges hide some, but the strict per-member count must meet the target.
+    expect(central.memberSprites).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);
     expect(central.memberSprites).toBeLessThanOrEqual(central.viewSoldiers);
     expect(central.corridorSoldiers).toBeLessThanOrEqual(central.memberSprites);
     expect(central.memberSpritesWithMargin).toBeGreaterThanOrEqual(central.memberSprites);
     // A camera at a distant base sees only base units, not the central army.
-    const atBase = countSprites(view, { center: { x: 16, y: 16 }, zoom: 1, viewport: DEFAULT_VIEWPORT });
+    const atBase = countSprites(view, { center: simulation.state.players[0].start, zoom: 1, viewport: DEFAULT_VIEWPORT });
     expect(atBase.memberSprites).toBeLessThan(central.memberSprites / 2);
   });
 
   it('classifies regions and battle cells', () => {
-    expect(regionOf({ x: 64, y: 64 })).toBe('corridor');
-    expect(regionOf({ x: 10, y: 10 })).toBe('NW');
-    expect(regionOf({ x: 100, y: 100 })).toBe('SE');
-    expect(battleCellOf({ x: 53, y: 64 })).not.toBe(battleCellOf({ x: 75, y: 64 }));
+    expect(regionOf({ x: 80, y: 80 }, 160, 160)).toBe('corridor');
+    expect(regionOf({ x: 10, y: 10 }, 160, 160)).toBe('NW');
+    expect(regionOf({ x: 150, y: 150 }, 160, 160)).toBe('SE');
+    expect(battleCellOf(BENCHMARK_ZONES[0].center)).not.toBe(battleCellOf(BENCHMARK_ZONES[1].center));
   });
 
   it('computes percentiles and frame-time stats', () => {
@@ -235,7 +250,7 @@ describe('headless benchmark scenario (long run)', () => {
     { timeout: 180_000 },
     () => {
       const result = runHeadlessBenchmark({ maxTicks: 3600, sampleEvery: 300, bestCameraStep: 8 });
-      expect(result.populate.companiesSpawned).toBe(144);
+      expect(result.populate.companiesSpawned).toBe(8 * EXTRA_COMPANIES_PER_PLAYER);
       expect(result.status).toBe('playing');
       expect(result.samples.some((sample) => sample.tick >= 3000 && sample.onScreenSoldiers >= MIN_VISIBLE_SOLDIER_SPRITES)).toBe(true);
       expect(result.maxOnScreenSoldiers).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);

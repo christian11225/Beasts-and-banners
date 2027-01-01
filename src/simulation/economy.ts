@@ -1,6 +1,7 @@
 import { distance, distanceSquared } from './geometry';
 import { assignOrder, clearOrders, createPathGrid, invalidateNavigation, makeOrder, moveUnitAlongPath, resetMovementBudget } from './movement';
 import { findPath, nearestPassable } from './pathfinding';
+import { addGold, getArmyLimit, getRefundAmount, hasUnbackedRefundDebt, refundGold, spendGold } from './progression';
 import type { BuildingRole, BuildingRules, RulesRegistry, UnitRules } from './rules';
 import { trainingTicks } from './rules';
 import {
@@ -62,8 +63,12 @@ export function buildBlockReason(state: GameState, registry: RulesRegistry, play
   if (!rules) return 'Unknown building.';
   if (!factionOwnsDefinition(player, rules.faction)) return 'This building belongs to another faction.';
   if (rules.role === 'keep') return 'The Keep cannot be rebuilt during a match.';
+  if (rules.role === 'housing' && getArmyLimit(state, registry, playerId) >= registry.balance.maxArmyLimit) return 'Army capacity is already at its maximum.';
   if (rules.role === 'wall' || rules.role === 'gate') return 'Place walls and gates directly on the map.';
   if (player.buildQueue.length >= registry.balance.maxBuildQueue) return 'The shared build queue is full.';
+  // Storage is the explicit recovery path for refund debt; blocking it would
+  // leave a full player unable to add the capacity needed to clear the debt.
+  if (rules.role !== 'storage' && hasUnbackedRefundDebt(state, registry, playerId)) return 'Refund debt is awaiting storage capacity. Free capacity or build more storage first.';
   if (player.gold < rules.cost) return `Not enough gold (${rules.cost} required).`;
   return requirementError(state, registry, playerId, rules.requires, rules.requiresRoles);
 }
@@ -73,7 +78,7 @@ export function enqueueBuilding(state: GameState, registry: RulesRegistry, playe
   if (reason) return fail(reason);
   const player = state.players[playerId];
   const rules = registry.getBuilding(typeId)!;
-  player.gold -= rules.cost;
+  if (!spendGold(state, registry, playerId, rules.cost)) return fail(`Not enough gold (${rules.cost} required).`);
   player.stats.goldSpent += rules.cost;
   player.buildQueue.push({
     id: state.nextOrderId++,
@@ -92,8 +97,8 @@ export function cancelBuilding(state: GameState, registry: RulesRegistry, player
   const index = player?.buildQueue.findIndex((order) => order.id === orderId) ?? -1;
   if (!player || index < 0) return fail('Build order not found.');
   const [order] = player.buildQueue.splice(index, 1);
-  const refund = Math.floor(order.cost * (order.started ? registry.balance.startedRefundRatio : 1));
-  player.gold += refund;
+  const refund = getRefundAmount(registry, order.cost, order.started);
+  refundGold(state, registry, player.id, refund);
   return ok();
 }
 
@@ -141,12 +146,11 @@ export function validatePlacement(
   }
   const sources = state.buildings.filter((building) => {
     if (building.ownerId !== playerId || !building.active || building.constructionRemaining > 0) return false;
-    const role = registry.getBuilding(building.typeId)?.role;
-    return role === 'keep' || role === 'outpost';
+    return (registry.getBuilding(building.typeId)?.buildRadius ?? 0) > 0;
   });
   const inBuildRange = sources.some((source) => {
     const sourceRules = registry.getBuilding(source.typeId);
-    return distance(center, buildingCenter(source)) <= (sourceRules?.buildRadius ?? 8);
+    return distance(center, buildingCenter(source)) <= (sourceRules?.buildRadius ?? 0);
   });
   if (!inBuildRange) return 'Placement is outside your own Keep or Outpost build range.';
   return requirementError(state, registry, playerId, rules.requires, rules.requiresRoles);
@@ -161,14 +165,15 @@ export function placeBuilding(state: GameState, registry: RulesRegistry, playerI
   const rounded = { x: Math.round(point.x), y: Math.round(point.y) };
   const reason = validatePlacement(state, registry, playerId, rules, rounded);
   if (reason) return fail(reason);
+  const firstGoldYard = rules.role === 'goldYard' && !hasActiveRole(state, registry, playerId, 'goldYard');
   const building = createBuilding(state, registry, playerId, rules.id, rounded);
   player.buildQueue.shift();
   player.stats.buildingsConstructed += 1;
   invalidateNavigation(state);
   state.events.push({ type: 'buildingPlaced', tick: state.tick, playerId, buildingId: building.id, buildingTypeId: rules.id });
-  if (rules.role === 'goldYard') {
+  if (firstGoldYard) {
     const cart = registry.unitsForFaction(player.faction).find((unit) => unit.canHarvest);
-    if (cart) {
+    for (let index = 0; cart && index < rules.includedHarvesters; index += 1) {
       const unit = spawnUnit(state, registry, playerId, cart.id, buildingCenter(building), false);
       assignHarvest(state, registry, unit, undefined, building.id);
     }
@@ -199,7 +204,7 @@ export function constructPassage(state: GameState, registry: RulesRegistry, play
   }
   const totalCost = rules.cost * rounded.length;
   if (player.gold < totalCost) return fail(`Not enough gold (${totalCost} required for this line).`);
-  player.gold -= totalCost;
+  if (!spendGold(state, registry, playerId, totalCost)) return fail(`Not enough gold (${totalCost} required for this line).`);
   player.stats.goldSpent += totalCost;
   for (const point of rounded) createBuilding(state, registry, playerId, typeId, point, rules.buildTicks);
   return ok();
@@ -249,8 +254,9 @@ export function productionBlockReason(
   const missingRequirement = requirementError(state, registry, playerId, unit.requires, unit.requiresRoles);
   if (missingRequirement) return missingRequirement;
   if (building.queue.length >= registry.balance.maxProductionQueue) return 'This production queue is full.';
+  if (hasUnbackedRefundDebt(state, registry, playerId)) return 'Refund debt is awaiting storage capacity. Free capacity or build more storage first.';
   if (player.gold < unit.cost) return `Not enough gold (${unit.cost} required).`;
-  if (player.usedPopulation + player.reservedPopulation + unit.population > registry.balance.armyLimit) return 'Not enough army places (including reservations).';
+  if (player.usedPopulation + player.reservedPopulation + unit.population > getArmyLimit(state, registry, playerId)) return 'Not enough army places (including reservations). Build a House to increase the cap.';
   return undefined;
 }
 
@@ -261,7 +267,7 @@ export function trainUnit(state: GameState, registry: RulesRegistry, playerId: n
   const building = getBuilding(state, buildingId)!;
   const unit = registry.getUnit(typeId)!;
   const ticks = trainingTicks(registry, unit, player.faction);
-  player.gold -= unit.cost;
+  if (!spendGold(state, registry, playerId, unit.cost)) return fail(`Not enough gold (${unit.cost} required).`);
   player.stats.goldSpent += unit.cost;
   player.reservedPopulation += unit.population;
   building.queue.push({
@@ -285,7 +291,7 @@ export function cancelProduction(state: GameState, registry: RulesRegistry, play
   const [order] = building.queue.splice(index, 1);
   const player = state.players[playerId];
   player.reservedPopulation = Math.max(0, player.reservedPopulation - order.population);
-  player.gold += Math.floor(order.cost * (order.started ? registry.balance.startedRefundRatio : 1));
+  refundGold(state, registry, player.id, getRefundAmount(registry, order.cost, order.started));
   return ok();
 }
 
@@ -355,7 +361,10 @@ export function updateRepairs(state: GameState, registry: RulesRegistry): void {
       state.events.push({ type: 'notice', tick: state.tick, playerId: player.id, tone: 'error', message: 'Repairs stopped: not enough gold.' });
       continue;
     }
-    player.gold -= cost;
+    if (!spendGold(state, registry, building.ownerId, cost)) {
+      building.repairActive = false;
+      continue;
+    }
     player.stats.goldSpent += cost;
     building.health += healing;
     if (building.health >= building.maxHealth) building.repairActive = false;
@@ -437,7 +446,9 @@ export function assignHarvest(
 }
 
 function notifyHarvestProblem(state: GameState, unit: UnitEntity, message: string): void {
-  if (unit.stuckTicks % 100 !== 0) return;
+  // Report the first blocked attempt immediately, then throttle repeated
+  // warnings. In particular, a full vault must be visible on the first load.
+  if (unit.stuckTicks !== 1 && unit.stuckTicks % 100 !== 0) return;
   state.events.push({ type: 'notice', tick: state.tick, playerId: unit.ownerId, tone: 'error', message });
 }
 
@@ -517,7 +528,7 @@ export function updateHarvest(state: GameState, registry: RulesRegistry): void {
       unit.state = 'harvesting';
       unit.harvestTimer -= 1;
       if (unit.harvestTimer <= 0) {
-        unit.carryingGold = Math.min(registry.balance.cartCapacity, vein.amount);
+        unit.carryingGold = Math.min(rules.cargoCapacity ?? registry.balance.cartCapacity, vein.amount);
         vein.amount -= unit.carryingGold;
         unit.harvestPhase = 'toYard';
         unit.pathRevision = -1;
@@ -534,10 +545,19 @@ export function updateHarvest(state: GameState, registry: RulesRegistry): void {
       unit.harvestTimer -= 1;
       if (unit.harvestTimer <= 0) {
         const amount = unit.carryingGold;
-        player.gold += amount;
-        player.stats.goldMined += amount;
-        unit.carryingGold = 0;
-        state.events.push({ type: 'gold', tick: state.tick, playerId: player.id, amount, x: yard.x, y: yard.y });
+        const accepted = addGold(state, registry, player.id, amount);
+        unit.carryingGold = amount - accepted;
+        if (accepted > 0) {
+          player.stats.goldMined += accepted;
+          state.events.push({ type: 'gold', tick: state.tick, playerId: player.id, amount: accepted, x: yard.x, y: yard.y });
+        }
+        if (unit.carryingGold > 0) {
+          unit.stuckTicks += 1;
+          unit.harvestTimer = registry.balance.cartUnloadTicks;
+          notifyHarvestProblem(state, unit, `Gold storage is full; ${unit.carryingGold} gold remains on the cart. Spend gold or build another storage building.`);
+          continue;
+        }
+        unit.stuckTicks = 0;
         if (unit.orders.length > 1) {
           unit.orders.shift();
           unit.harvestPhase = undefined;
