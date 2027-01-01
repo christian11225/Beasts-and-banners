@@ -112,15 +112,44 @@ The following were run locally on Node **22.24.0**:
   **16.8 ms p95**, minimum **1,018** and p5 **1,026.95** on-screen member sprites
   in all 240 samples, and stable backlog (max 0.776, final 0.448, slope −0.000027 ticks/s).
 
-## Production deployment verification — earlier release
+## Production deployment verification — current improvements
 
 The AI, fog and animation changes were verified locally and published on GitHub in
 commit `4e85eba99e8fa27a8354a7fe8ab3c162853f171e`; CI run `53136599025` passed.
-**They have not been deployed.** The evidence below applies to the earlier
-`fb4f6e6` production release, not to these new changes.
+Commit `165c221a9a52ab74d6a9e42f5967e30cf42edc3e` was built as runtime release
+`20270101122109-beasts-and-banners-0.1.0-165c221` and deployed to the dedicated
+production origin; CI run `53136892446` passed for that commit.
 
-That release was installed on a **new separate unprivileged Debian LXC** and run
-as a dedicated non-root systemd user. The production env file is `0600 root:root`.
+The deployed service was verified active as its dedicated non-root user, with a
+healthy local endpoint and the previous release retained for rollback. Public
+production checks then established:
+
+- In a clean session, `/` returned **303** to `/challenge?next=%2F` for an HTML
+  request; the new game bundle returned **401 `authentication_required`**. The
+  challenge contained Turnstile but no game bundle, and all checked responses
+  used `Cache-Control: no-store` and `CDN-Cache-Control: no-store`.
+- A human completed Turnstile in a fresh, normal Chromium profile. No automation
+  bypass or production test key was used. The session cookie was **Secure**,
+  **HttpOnly**, **SameSite=Strict**, with a future expiry; its value was not
+  collected.
+- The protected bundle returned **200** only after verification: **497,153
+  bytes**, SHA-256
+  `e5845966e6b0dc0760b7123f3fe4813f117834fc87e3d238d8bdfa482c72a7d4`,
+  exactly matching the local build.
+- Quick Match produced a real WebGL canvas with **700 gold**, **2/20 places** and
+  a **10/10 Shieldguard** company. A right-click produced a move order and pause
+  kept match time unchanged. There were no page errors or unexpected bad
+  responses, and the saved screenshot was inspected.
+
+The complete melee and Gold Cart animation scenarios were verified in the local
+Chromium and Firefox suites. The production smoke test proved the identical
+bundle hash and core game route; it did not replay those full scenarios or a
+complete production match.
+
+## Production deployment verification — earlier release
+
+The earlier `fb4f6e6` release was installed on a **new separate unprivileged
+Debian LXC** and run as a dedicated non-root systemd user. The production env file is `0600 root:root`.
 The origin firewall permitted only loopback and the intended tunnel host; a
 direct request from the Proxmox host timed out as intended. Every pre-existing
 tunnel ingress rule was preserved when the dedicated game rule was added.
@@ -161,5 +190,5 @@ production checks; the strict CSP remains enabled.
 - Sessions are in memory; a service restart signs browsers out and requires a
   fresh verification. Local singleplayer only; no accounts, multiplayer,
   campaign, map editor, touch controls or mid-match saves in v1.
-- The current AI/fog/animation changes still require an authorized commit, push
-  and production deployment before they can be called live.
+- The production smoke test verified the identical game bundle and core route;
+  it did not include a full human-played match or a new production benchmark.
