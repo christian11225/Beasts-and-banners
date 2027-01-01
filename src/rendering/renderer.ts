@@ -33,6 +33,7 @@ interface ChunkVisual {
 }
 
 interface AttackEffect {
+  sourceId: number;
   from: Point;
   to: Point;
   kind: 'melee' | 'arrow' | 'bolt' | 'siege';
@@ -117,6 +118,7 @@ export class GameRenderer {
   private placement?: PlacementPreview;
   private hover?: Point;
   private lastFogTick = -1;
+  private renderAlpha = 0;
   private mapId = '';
   private initialized = false;
 
@@ -161,11 +163,12 @@ export class GameRenderer {
     for (const event of events) {
       if (event.type !== 'attack') continue;
       this.effects.push({
+        sourceId: event.sourceId,
         from: tileToWorld(event),
         to: tileToWorld({ x: event.targetX, y: event.targetY }),
         kind: event.kind,
         started: now,
-        duration: event.kind === 'melee' ? 180 : event.kind === 'siege' ? 450 : 280,
+        duration: event.kind === 'melee' ? 320 : event.kind === 'siege' ? 450 : 280,
       });
     }
     if (this.effects.length > 120) this.effects.splice(0, this.effects.length - 120);
@@ -185,7 +188,8 @@ export class GameRenderer {
       this.updateTerrain(view);
       this.updateGold(view);
     }
-    this.updateEntities(view, Math.max(0, Math.min(1, alpha)));
+    this.renderAlpha = Math.max(0, Math.min(1, alpha));
+    this.updateEntities(view, this.renderAlpha);
     this.updateRoutes(view);
     this.updatePlacement(view);
     this.updateEffects();
@@ -518,16 +522,37 @@ export class GameRenderer {
     visual.emblem.visible = !lastSeen;
     visual.marker.text = lastSeen ? 'LAST SEEN' : '';
     if (entity.kind === 'unit') {
+      const unitRules = this.registry.getUnit(entity.typeId);
+      const motion = this.reduceMotion.value ? 0 : 1;
+      const moving = entity.state === 'moving' || entity.state === 'harvesting';
       visual.members.forEach((sprite, index) => {
         sprite.visible = index < entity.members;
-        const moving = entity.state === 'moving' || entity.state === 'harvesting';
         const column = index % 5;
         const row = Math.floor(index / 5);
         const baseY = (row - 0.5) * 9 + (column % 2) * 2;
-        sprite.y = baseY + (moving ? Math.sin((view.tick + alpha) * 0.7 + index * 1.7) * 1.2 : 0);
+        sprite.y = baseY + (moving ? Math.sin((view.tick + alpha) * 0.7 + index * 1.7) * 1.2 * motion : 0);
       });
-      if (entity.attackFlash > 0) visual.body.x = Math.sin((view.tick + alpha) * 2) * 1.5;
-      else visual.body.x = 0;
+      if (entity.maxMembers === 1 && visual.sprites[0]) {
+        visual.sprites[0].y = moving && !unitRules?.canHarvest
+          ? Math.sin((view.tick + alpha) * 0.7) * 1.2 * motion
+          : 0;
+      }
+      const cartWorking = unitRules?.canHarvest && (entity.harvestPhase === 'loading' || entity.harvestPhase === 'unloading');
+      const cartTravelling = unitRules?.canHarvest && (entity.harvestPhase === 'toVein' || entity.harvestPhase === 'toYard');
+      visual.body.y = cartWorking
+        ? Math.sin((view.tick + alpha) * 0.9) * 1.5 * motion
+        : cartTravelling ? Math.sin((view.tick + alpha) * 0.7) * 0.7 * motion : 0;
+      visual.body.rotation = cartWorking
+        ? Math.sin((view.tick + alpha) * 0.9) * 0.035 * motion
+        : unitRules?.role === 'siege' && entity.attackFlash > 0
+          ? Math.sin((view.tick + alpha) * 2) * 0.08 * motion
+          : 0;
+      if (entity.attackFlash > 0) {
+        visual.body.x = Math.sin((view.tick + alpha) * 2) * 1.5 * motion;
+        if (!unitRules?.canHarvest) visual.body.y += Math.cos((view.tick + alpha) * 2) * 0.8 * motion;
+      } else {
+        visual.body.x = 0;
+      }
     } else {
       const construction = entity.constructionRemaining > 0 && entity.constructionTotal > 0
         ? ` ${Math.round((1 - entity.constructionRemaining / entity.constructionTotal) * 100)}%` : '';
@@ -617,6 +642,7 @@ export class GameRenderer {
       const x = lerp(effect.from.x, effect.to.x, progress);
       const y = lerp(effect.from.y, effect.to.y, progress) - (effect.kind === 'siege' ? Math.sin(progress * Math.PI) * 45 : 0);
       if (effect.kind === 'melee') {
+        this.drawMeleeSwing(graphics, effect, progress);
         graphics.circle(effect.to.x, effect.to.y, 4 + progress * 12).stroke({ color: 0xf2d48a, width: 2, alpha: 1 - progress });
       } else {
         graphics.moveTo(x - (effect.to.x - effect.from.x) * 0.04, y - (effect.to.y - effect.from.y) * 0.04)
@@ -625,12 +651,124 @@ export class GameRenderer {
       }
       if (effect.kind === 'siege' && progress < 0.25) shake = true;
     }
+    this.drawCartWork(graphics);
     if (shake && !this.reduceMotion.value) {
       this.world.x = Math.sin(now * 0.09) * 2;
       this.world.y = Math.cos(now * 0.07) * 1.5;
     } else {
       this.world.x = 0;
       this.world.y = 0;
+    }
+  }
+
+  /** Draw a readable sword at the attacker, not only an impact ring at the target. */
+  private drawMeleeSwing(graphics: Graphics, effect: AttackEffect, progress: number): void {
+    const source = this.view?.units.find((unit) => unit.id === effect.sourceId);
+    const rules = source ? this.registry.getUnit(source.typeId) : undefined;
+    const heavy = rules?.damageArmor === 'heavy' || rules?.role === 'cavalry' || rules?.role === 'beast';
+    const company = Boolean(source && source.maxMembers > 1);
+    const memberIndexes = company
+      ? [0, 2, 4].filter((index) => index < (source?.members ?? 0))
+      : [0];
+    if (memberIndexes.length === 0) memberIndexes.push(0);
+    const baseAngle = Math.atan2(effect.to.y - effect.from.y, effect.to.x - effect.from.x);
+    const swing = -1.2 + progress * 2.4;
+    const bladeColor = heavy ? 0xfff1b8 : 0xd8d1b8;
+
+    for (let index = 0; index < memberIndexes.length; index += 1) {
+      const memberIndex = memberIndexes[index];
+      const column = memberIndex % 5;
+      const row = Math.floor(memberIndex / 5);
+      const offset = company ? { x: (column - 2) * 11, y: (row - 0.5) * 9 + (column % 2) * 2 } : { x: 0, y: 0 };
+      const hand = { x: effect.from.x + offset.x, y: effect.from.y + offset.y - 10 };
+      const angle = baseAngle + swing + (index - (memberIndexes.length - 1) / 2) * 0.12;
+      const length = heavy ? 20 : 14;
+      const bladeStart = { x: hand.x + Math.cos(angle) * 4, y: hand.y + Math.sin(angle) * 4 };
+      const tip = { x: hand.x + Math.cos(angle) * length, y: hand.y + Math.sin(angle) * length };
+      graphics.moveTo(hand.x, hand.y).lineTo(bladeStart.x, bladeStart.y)
+        .stroke({ color: 0x6b4a30, width: heavy ? 4 : 3, alpha: 1 - progress * 0.35 });
+      graphics.moveTo(bladeStart.x, bladeStart.y).lineTo(tip.x, tip.y)
+        .stroke({ color: bladeColor, width: heavy ? 3.5 : 2.25, alpha: 1 - progress * 0.45 });
+
+      if (!this.reduceMotion.value) {
+        const trailStart = baseAngle - 1.15;
+        graphics.moveTo(hand.x + Math.cos(trailStart) * length, hand.y + Math.sin(trailStart) * length);
+        for (let step = 1; step <= 6; step += 1) {
+          const trailAngle = trailStart + (angle - trailStart) * (step / 6);
+          graphics.lineTo(hand.x + Math.cos(trailAngle) * length, hand.y + Math.sin(trailAngle) * length);
+        }
+        graphics.stroke({ color: bladeColor, width: heavy ? 2.5 : 1.4, alpha: (1 - progress) * 0.65 });
+      }
+    }
+  }
+
+  /** Animate only carts present in the fog-filtered view; no raw state is read. */
+  private drawCartWork(graphics: Graphics): void {
+    const view = this.view;
+    if (!view) return;
+    const time = view.tick + this.renderAlpha;
+    const motion = this.reduceMotion.value ? 0 : 1;
+    for (const unit of view.units) {
+      const rules = this.registry.getUnit(unit.typeId);
+      const phase = unit.harvestPhase;
+      if (!rules?.canHarvest || !phase) continue;
+      const point = {
+        x: lerp(unit.previousX, unit.x, this.renderAlpha),
+        y: lerp(unit.previousY, unit.y, this.renderAlpha),
+      };
+      const world = tileToWorld(point);
+      if (!this.isOnScreen(world, 120)) continue;
+      if (unit.carryingGold > 0 || phase === 'toYard') {
+        graphics.circle(world.x, world.y - 25 + Math.sin(time * 0.9) * 2 * motion, 4)
+          .fill({ color: 0xf0d47a, alpha: 0.9 });
+      }
+
+      if (phase === 'toVein' || phase === 'toYard') {
+        for (const wheelX of [-10, 10]) {
+          const center = { x: world.x + wheelX, y: world.y + 7 };
+          for (const spoke of [0, Math.PI / 2]) {
+            const angle = time * 0.35 * motion + spoke;
+            graphics.moveTo(center.x - Math.cos(angle) * 5, center.y - Math.sin(angle) * 5)
+              .lineTo(center.x + Math.cos(angle) * 5, center.y + Math.sin(angle) * 5)
+              .stroke({ color: 0x292d2c, width: 1.4, alpha: 0.85 });
+          }
+        }
+        if (motion > 0) {
+          graphics.circle(world.x - 15, world.y + 8 + Math.sin(time * 0.8) * 2, 2)
+            .fill({ color: 0x9a8a68, alpha: 0.25 });
+        }
+        continue;
+      }
+
+      const total = phase === 'loading' ? this.registry.balance.cartLoadTicks : this.registry.balance.cartUnloadTicks;
+      const progress = total > 0 ? Math.max(0, Math.min(1, 1 - unit.harvestTimer / total)) : 1;
+      const center = { x: world.x, y: world.y - 18 };
+      const start = -Math.PI / 2;
+      const end = start + Math.PI * 2 * progress;
+      graphics.moveTo(center.x + Math.cos(start) * 14, center.y + Math.sin(start) * 14);
+      for (let step = 1; step <= 12; step += 1) {
+        const angle = start + (end - start) * (step / 12);
+        graphics.lineTo(center.x + Math.cos(angle) * 14, center.y + Math.sin(angle) * 14);
+      }
+      graphics.stroke({ color: 0xf0d47a, width: 2, alpha: 0.85 });
+
+      const hand = { x: world.x + 12, y: world.y - 8 };
+      const angle = -1.4 + Math.sin(time * 0.9) * 0.9 * motion;
+      const tip = { x: hand.x + Math.cos(angle) * 17, y: hand.y + Math.sin(angle) * 17 };
+      graphics.moveTo(hand.x, hand.y).lineTo(tip.x, tip.y).stroke({ color: 0x8a6742, width: 2.5 });
+      const headAngle = angle + Math.PI / 2;
+      graphics.moveTo(tip.x - Math.cos(headAngle) * 5, tip.y - Math.sin(headAngle) * 5)
+        .lineTo(tip.x + Math.cos(headAngle) * 5, tip.y + Math.sin(headAngle) * 5)
+        .stroke({ color: 0xd8d1b8, width: 3 });
+      for (let index = 0; index < 3; index += 1) {
+        const sparkleAngle = time * 1.4 * motion + index * 2.1;
+        const radius = 8 + progress * 8;
+        graphics.circle(
+          world.x + Math.cos(sparkleAngle) * radius,
+          world.y - 18 + Math.sin(sparkleAngle) * radius * 0.55,
+          1.8,
+        ).fill({ color: 0xf0d47a, alpha: 0.45 + progress * 0.45 });
+      }
     }
   }
 

@@ -171,7 +171,7 @@ export function showSkirmishSetup(root: HTMLElement, maps: SimulationMap[], init
             <aside class="setup-panel">
               <h2>Match Orders</h2>
               <p class="setup-note">Conquest is the only victory condition. Destroy every enemy Keep. Exactly one human is required; all other active slots are AI.</p>
-              <div class="command-detail"><strong>AI difficulty</strong><br>Easy reacts slowly and attacks with a larger army. Normal balances production and pressure. Hard reacts faster, builds counters and withdraws from fortified gates to prepare siege.</div>
+              <div class="command-detail"><strong>AI difficulty</strong><br>Easy builds a small defensive force and only sends an occasional single-company raid at visible nearby enemies. Normal uses slower production and army limits. Hard reacts faster, builds counters and withdraws from fortified gates to prepare siege. All AI players use the same fog of war as you.</div>
               <div class="command-detail"><strong>Start positions</strong><br>Auto prevents duplicate spawns and keeps allies reasonably close. You can also choose a specific position per row.</div>
               <p class="error-text" id="setup-error" role="alert">${escapeHtml(message)}</p>
               <div class="setup-actions">

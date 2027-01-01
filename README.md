@@ -1,5 +1,4 @@
 # Beasts & Banners
-# Beasts & Banners
 
 A company-scale isometric fantasy RTS set in **The Stonewild** — an original world
 with original procedural artwork. Train ten soldiers with one click, command the whole
@@ -44,7 +43,7 @@ First match tips (also in the in-game **How to Play** screen):
 | `npm run build` | Typecheck, then production build: client → `dist/`, server → `dist-server/`. |
 | `npm run typecheck` | TypeScript checks for client, tests and server configs. |
 | `npm run lint` | ESLint over the repository. |
-| `npm test` / `npm run test:unit` | Vitest unit + server suites (187 tests). |
+| `npm test` / `npm run test:unit` | Vitest unit + server suites (195 tests). |
 | `npm run test:e2e` | Playwright browser tests (starts the dev server automatically). |
 | `npm run benchmark` | Reproducible eight-slot headless + real-browser Large benchmark. |
 | `npm start` | Serve the production build with the Node game server (needs `npm run build` first). |
@@ -108,10 +107,19 @@ enough slots. Each slot has a control type (exactly one **Human** is required; o
 active slots are **AI**), faction, team (1–8), start position (Auto or specific) and,
 for AI slots, a difficulty:
 
-- **Easy** — reacts slowly (think every 3 s), attacks with a larger army (≥ 5 companies).
-- **Normal** — balances production and pressure (think every 1.5 s, attacks at ≥ 3).
-- **Hard** — reacts faster (0.75 s), builds counters and withdraws from fortified
-  gates to prepare siege (attacks at ≥ 2).
+- **Easy** — mainly defensive: thinks every 4.5 s, produces every 18 s, caps its
+  military at 6 places and sends at most one company on an occasional raid against
+  a visible enemy near its Keep. It does not chase hidden units or attack unknown starts.
+- **Normal** — thinks every 2.25 s, produces every 12 s, caps its military at 12
+  places and attacks with up to 5 companies at ≥ 4.
+- **Hard** — thinks every 1.25 s, produces every 9 s, caps its military at 16
+  places and attacks with up to 7 companies at ≥ 3; it builds counters and withdraws
+  from fortified gates to prepare siege.
+
+Every difficulty uses the same fog-of-war view as the human player. AI target
+selection is limited to currently visible enemies, remembered buildings and
+explored start locations; explicit attack orders stop tracking a target when it
+leaves vision and retain only its last-seen position.
 
 The setup is persisted in browser local storage. Matches are deterministic for a
 given seed; the simulation runs at a fixed 20 ticks per second.
@@ -126,7 +134,12 @@ given seed; the simulation runs at a fixed 20 ticks per second.
 - **Counters:** spears ×2 vs cavalry and beasts; armor-piercing bolts vs heavy armor;
   cavalry raids ranged companies, siege and gold carts; rams break gates and walls;
   trebuchets/ballistas need setup time and space. Full numbers: **[docs/balance.md](docs/balance.md)**.
-- **Fog of war:** forests and rock block sight; team vision is shared.
+- **Fog of war:** forests and rock block sight; team vision is shared. AI uses
+  the same filtered view and never keeps a hidden unit as a live target.
+- **Animation:** melee companies show sword swings and impact trails, heavy
+  attackers have stronger recoil, and Gold Carts show rotating wheels, pickaxe
+  work, gold sparkles and loading/unloading progress. Reduce Motion suppresses
+  shake and excess movement.
 - **Repair:** 0.25 gold per hit point; humans repair towers and gates 25% faster.
 
 ## Architecture
@@ -171,8 +184,9 @@ dependencies** (PixiJS is the only client runtime dependency).
 - The Large benchmark and its exact recorded conditions are in
   **[docs/benchmark-results.md](docs/benchmark-results.md)**. It deliberately
   pre-populates real companies to exceed 1,000 on-screen sprites; this is not a
-  natural-economy claim. The strict 60 FPS average was missed at 59.9788 FPS;
-  p95 frame time (16.8 ms), sprite count and backlog-stability targets passed.
+  natural-economy claim. The strict 60 FPS average was missed at 59.9574 FPS;
+  p95 frame time (16.8 ms), minimum 1,018 on-screen sprites and backlog-stability
+  targets passed.
 
 ## Assets and license
 

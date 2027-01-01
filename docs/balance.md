@@ -28,6 +28,36 @@ combined volley, not per visible member.
 | Production queue | 5 orders per building | |
 | Match length target | 15–25 minutes (Normal) | Design target only; no timer ends the match. |
 
+## AI pacing and information (`AI_BALANCE` in `balance.ts`)
+
+AI difficulties change decisions and pacing only: no free gold, hidden stats or
+extra vision. Military population includes active companies **and reserved
+production orders**. Basic production reserves places for advanced units so a
+capped army can still contain cavalry, beasts and siege.
+
+| Setting | Easy | Normal | Hard |
+|---|---:|---:|---:|
+| Think interval | 90 ticks / 4.5 s | 45 ticks / 2.25 s | 25 ticks / 1.25 s |
+| First military production | 600 ticks / 30 s | 300 ticks / 15 s | 180 ticks / 9 s |
+| Production interval | 360 ticks / 18 s | 240 ticks / 12 s | 180 ticks / 9 s |
+| Military population cap | 6 | 12 | 16 |
+| Maximum queued military orders | 1 | 2 | 3 |
+| First attack window | 1,800 ticks / 90 s | 600 ticks / 30 s | 300 ticks / 15 s |
+| Attack interval | 1,800 ticks / 90 s | 720 ticks / 36 s | 480 ticks / 24 s |
+| Attack threshold / group size | 2 / 1 | 4 / 5 | 3 / 7 |
+
+Easy builds only basic infantry/ranged companies, uses a leashed defensive
+attack-move near its Keep, may build a light tower when threatened, does not
+assist allied attacks and only raids a visible unit within 14 tiles with one
+company. Consequently, Easy can remain very passive against a distant idle player;
+this defensive bias is intentional but remains a playtest-tuning point. Normal and
+Hard retain a home reserve instead of sending every company.
+All difficulties select targets through the same fog-filtered view as the human:
+current enemies must be visible, buildings may be remembered only as last-seen
+positions, and unexplored starts are not attack destinations. Scouts explore the
+frontier between explored and unknown tiles. Explicit attack orders clear a
+hidden target and retain only its last-seen point.
+
 ## Damage matrix (`balance.ts`)
 
 Multiplier applied when a damage type hits an armor class. Weapon `bonusVs`

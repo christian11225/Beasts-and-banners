@@ -145,10 +145,18 @@ function acquireUnitTarget(state: GameState, registry: RulesRegistry, grid: Targ
   const order = unit.orders[0];
   if (order?.type === 'attack' && order.targetId !== undefined) {
     const target = getEntity(state, order.targetId);
-    if (target && weaponCanTarget(state, registry, weapon, target)) {
+    if (target && canSeeEntity(state, unit.ownerId, target)
+      && areEnemies(state, unit.ownerId, target.ownerId)
+      && weaponCanTarget(state, registry, weapon, target)) {
       unit.targetId = target.id;
       return;
     }
+    // An explicit order may continue toward its last-seen position, but it must
+    // never keep a hidden entity as a live target or acquire its current data.
+    unit.targetId = undefined;
+    unit.combatOrigin = undefined;
+    unit.setupProgress = 0;
+    return;
   }
 
   const current = unit.targetId === undefined ? undefined : getEntity(state, unit.targetId);

@@ -85,8 +85,10 @@ export interface ProductionOrder {
 export interface AiState {
   nextThinkTick: number;
   nextScoutTick: number;
+  nextProductionTick: number;
   attackTick: number;
   targetPoint?: Point;
+  scoutTarget?: Point;
   targetPlayerId?: number;
   lastArmySize: number;
   stuckTicks: number;

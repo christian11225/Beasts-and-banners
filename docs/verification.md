@@ -17,7 +17,7 @@ between verified behavior and remaining playtest/deployment limitations.
 | Lint | `npm run lint` | ESLint over client, server, tests and tooling. |
 | Typecheck | `npm run typecheck` | Strict client/tests config and separate server config. |
 | Unit + server tests | `npm test` / `npm run test:unit` | Vitest behavior, integration, game-data and server suites. |
-| Browser tests | `npm run test:e2e` | Six Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add six in Firefox. |
+| Browser tests | `npm run test:e2e` | Eight Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add eight in Firefox. |
 | NixOS browsers | `nix-shell -p nodejs_22 chromium firefox --run './scripts/test-browsers-nixos.sh'` | Both browser projects with dynamically derived Firefox libraries. |
 | Production build | `npm run build` | Typecheck, Vite client build and compiled Node server. |
 | Dependency audit | `npm audit --audit-level=high` | Known vulnerabilities in the locked dependency tree. |
@@ -36,7 +36,9 @@ between verified behavior and remaining playtest/deployment limitations.
 - Movement, formations, attack-move, patrol resumption, hold/stop, queued orders,
   gate behavior and route replanning after wall/gate changes.
 - Fog states, last-seen filtering, forest/rock sight blocking and shared team
-  vision without current-data leaks.
+  vision without current-data leaks. Unexplored starts are masked, visible enemy
+  views strip internal target/timer fields, and last-seen buildings strip live
+  gate/repair state.
 - Deterministic replay, conquest elimination and simultaneous draws.
 - Real-data siege tests: Siege Ram and Stone Golem damage a specific gate/wall,
   adjacent structures remain untouched, and a blocked scout replans through the
@@ -48,15 +50,19 @@ between verified behavior and remaining playtest/deployment limitations.
   one teammate is eliminated.
 - AI difficulty timing without free resources or initial stat bonuses, plus a
   composition regression test that reserves gold/population for advanced units.
+- Eight dedicated AI/fog regressions covering production cooldowns, active and
+  reserved population caps, defensive Easy behavior, one-company raids, no
+  attacks on unexplored starts, explicit-target invalidation after vision loss,
+  last-seen-only points and filtered-view data leaks.
 - A complete Normal-AI Conquest match against an idle human.
 
 ### Benchmark (`tests/unit/benchmark.test.ts`)
 
-Cover the eight-slot config, real pre-population and population accounting,
-formation determinism, director commands, per-member projection/counting,
-strict backlog stability, long-headless AI activity and identical replay hashes.
-See **[benchmark-results.md](benchmark-results.md)** for measured performance and
-the explicit strict 60 FPS miss.
+Cover the eight-slot config, 18-company real pre-population and population
+accounting, formation determinism, director commands, per-member
+projection/counting, strict backlog stability, long-headless AI activity and
+identical replay hashes. See **[benchmark-results.md](benchmark-results.md)**
+for measured performance, the explicit strict 60 FPS miss and long-run attrition.
 
 ### Server (`tests/server`)
 
@@ -70,7 +76,7 @@ widget with no callback.
 
 ### Browser (`tests/e2e/game.spec.ts`)
 
-Six scenarios run in each browser (12 total executions when both are enabled):
+Eight scenarios run in each browser (16 total executions when both are enabled):
 
 1. Skirmish setup persistence, per-AI Easy/Normal/Hard selection and team presets.
 2. WebGL quick match, selection, movement order and pause.
@@ -78,7 +84,10 @@ Six scenarios run in each browser (12 total executions when both are enabled):
 4. A 2v2 start with independent AI difficulties.
 5. Real multi-company canvas orders, distinct formation destinations, patrol,
    control-group recall and minimap camera movement.
-6. A real defeat result, Rematch and Back to Skirmish.
+6. A real combat defeat result, Rematch and Back to Skirmish, isolated from AI
+   pacing by a controlled lethal attack; full AI Conquest is covered in Vitest.
+7. Real melee combat with frame-difference evidence for sword-swing rendering.
+8. A UI-built Gold Yard with frame-difference evidence for Gold Cart loading work.
 
 ## Verified results
 
@@ -86,22 +95,31 @@ The following were run locally on Node **22.24.0**:
 
 - `npm run typecheck` — clean for client/tests and server.
 - `npm run lint` — clean.
-- `npm test -- --reporter=dot` — **187 tests passed across 15 files**.
-- `npm run build` — production client and server outputs produced successfully.
+- `npm test -- --reporter=dot` — **195 tests passed across 16 files**.
+- `npm run build` — production client and server outputs produced successfully
+  (`index-CgH2EAHB.js`, 497.15 kB before gzip).
 - `npm audit --audit-level=high` — **0 vulnerabilities**.
 - `shellcheck scripts/deploy.sh scripts/rollback.sh scripts/test-browsers-nixos.sh` — clean.
-- NixOS browser wrapper — **6/6 Chromium + 6/6 Firefox scenarios passed**.
+- NixOS browser wrapper — **8/8 Chromium + 8/8 Firefox scenarios passed**.
+- Melee and Gold Cart screenshot pairs were also inspected in Chromium: sword
+  lines/trails change during combat, and the stationary cart shows pickaxe,
+  sparkle and loading-progress animation.
 - `npx tsx scripts/headless-smoke.ts` — Normal AI defeated the idle human at tick
-  **6,075** (**303 simulated seconds**). This validates a complete rules route;
-  it is **not** evidence for the 15–25 minute balance target against an active human.
-- Headed hardware-GPU Large benchmark — **59.9788 FPS** (strict 60 FPS miss),
-  **16.8 ms p95**, minimum **1,238** on-screen member sprites in all 240 samples,
-  and stable backlog (max 0.898, final 0.236, slope +0.000257 ticks/s).
+  **13,978** (**698 simulated seconds**), with 9 companies trained and 9,950 gold
+  mined. This validates a complete rules route; it is **not** evidence for the
+  15–25 minute balance target against an active human.
+- Headed hardware-GPU Large benchmark — **59.9574 FPS** (strict 60 FPS miss),
+  **16.8 ms p95**, minimum **1,018** and p5 **1,026.95** on-screen member sprites
+  in all 240 samples, and stable backlog (max 0.776, final 0.448, slope −0.000027 ticks/s).
 
-## Production deployment verification
+## Production deployment verification — earlier release
 
-A release was installed on a **new separate unprivileged Debian LXC** and run as
-a dedicated non-root systemd user. The production env file is `0600 root:root`.
+**The AI, fog and animation changes in the current working tree have only been
+verified locally and have not been pushed or deployed.** The evidence below
+applies to the earlier `fb4f6e6` production release, not to these new changes.
+
+That release was installed on a **new separate unprivileged Debian LXC** and run
+as a dedicated non-root systemd user. The production env file is `0600 root:root`.
 The origin firewall permitted only loopback and the intended tunnel host; a
 direct request from the Proxmox host timed out as intended. Every pre-existing
 tunnel ingress rule was preserved when the dedicated game rule was added.
@@ -131,12 +149,16 @@ production checks; the strict CSP remains enabled.
   an idle human and the pre-populated benchmark do not prove normal match pacing.
 - Team lobby setup and AI allied assistance are tested, but a full human + AI
   ally team match has not been played manually from start to finish.
-- Automated siege, elephant, patrol, minimap and multi-company checks are not a
-  substitute for every manual balance/feel playtest.
-- The strict 60 FPS average target was missed; p95, sprite-count and backlog
-  targets passed. Software WebGL is not represented as hardware performance.
+- Automated siege, elephant, patrol, minimap, multi-company and animation checks
+  are not a substitute for every manual balance/feel playtest.
+- The strict 60 FPS average target was missed at **59.9574 FPS**; p95,
+  sprite-count and backlog targets passed. Software WebGL is not represented as
+  hardware performance. Long attrition eventually lowers sprite counts after the
+  measured window; this is documented rather than hidden.
 - Building selling is not implemented even though the data model has an
   `isSellable` flag. The Keep is not sellable, movable or rebuildable.
 - Sessions are in memory; a service restart signs browsers out and requires a
   fresh verification. Local singleplayer only; no accounts, multiplayer,
   campaign, map editor, touch controls or mid-match saves in v1.
+- The current AI/fog/animation changes still require an authorized commit, push
+  and production deployment before they can be called live.

@@ -4,8 +4,9 @@
  * REQUIREMENTS THIS SCENARIO IS BUILT TO MEET
  * - Large map, all eight slots active: The Broken March (128x128, 8 slots),
  *   4v4 (team 0 = human + 3 hard AI allies, team 1 = 4 hard AI enemies).
- * - Real, active AI: every AI slot runs the unmodified updateAi every tick
- *   (hard difficulty: think every 15 ticks, attack orders every 90 ticks).
+ * - Real, active AI: every AI slot runs the normal updateAi Hard profile
+ *   (think every 25 ticks, attack orders every 480 ticks), with no benchmark-
+ *   only AI buffs, stat changes or disabled production.
  * - At least 1,000 visible soldier sprites simultaneously in the benchmark
  *   view at normal zoom (camera.scale = 1).
  * - Battles in multiple locations and changing routes, driven by the AI and
@@ -16,16 +17,16 @@
  * Natural 8-player economies plateau near ~1,000 soldiers spread over the
  * whole 128x128 map, which cannot put 1,000 sprites on one screen. This
  * scenario therefore pre-populates the match at tick 0 through the public
- * `spawnUnit` API: every player receives 14 additional real ten-member
- * companies (normal stats, normal population accounting: 14 extra + 1 initial
- * company + 1 scout = 16 of the 20 population cap, leaving 4 places of normal
- * reinforcement room) placed in two central battle zones in the Broken March
- * corridor. That is 8 x 14 = 112 pre-placed companies = 1,120 central
+ * `spawnUnit` API: every player receives 18 additional real ten-member
+ * companies (normal stats, normal population accounting: 18 extra + 1 initial
+ * company + 1 scout = 20 of the 20 population cap, with reinforcement after
+ * casualties) placed in two central battle zones in the Broken March
+ * corridor. That is 8 x 18 = 144 pre-placed companies = 1,440 central
  * soldiers at tick 0, plus the 8 initial companies (80 soldiers) that remain
  * at their distant base keeps and are NOT counted as on-screen unless they
  * actually march into view. No sprite counter is incremented directly, no
- * sprites are hidden or merged, no game file is modified, and the AI is never
- * disabled or slowed. From tick 0 on, everything runs through the normal
+ * sprites are hidden or merged, no game file is modified, and the AI receives
+ * no benchmark-only speed or stat modifier. From tick 0 on, everything runs through the normal
  * simulation: real weapons, real pathfinding, real fog of war with shared
  * team vision, real production and reinforcement.
  *
@@ -36,7 +37,7 @@
  * - Zone B "East Pass"  center (75, 64): team 1 players 6,7 (west side) vs
  *   team 0 players 2,3 (east side). The sides are flipped relative to zone A
  *   so the two zones do not fight each other across the gap; each zone is an
- *   independent 28v28 company battle, and the human (player 0, team 0) sees
+ *   independent 36v36 company battle, and the human (player 0, team 0) sees
  *   both through shared team vision.
  *
  * Opposing sides start ~4 tiles apart, inside company sight range (6), so
@@ -62,7 +63,7 @@ export const BENCHMARK_MAP_ID = 'the-broken-march' as const;
 /** Fixed seed: the scenario is fully reproducible. */
 export const BENCHMARK_SEED = 0x5eed1234;
 /** Additional ten-member companies spawned per player at tick 0. */
-export const EXTRA_COMPANIES_PER_PLAYER = 14;
+export const EXTRA_COMPANIES_PER_PLAYER = 18;
 /** Hard requirement from the benchmark brief. */
 export const MIN_VISIBLE_SOLDIER_SPRITES = 1000;
 /** Measurement window after warmup. */
@@ -128,14 +129,14 @@ export interface PopulateReport {
 
 /**
  * Deterministic formation slot for one company of one player inside a zone.
- * Each side of a zone holds two players x 14 companies = 28 companies in a
- * 7 column x 4 row grid (each player a compact 3.5x4 block); the two sides
+ * Each side of a zone holds two players x 18 companies = 36 companies in a
+ * 9 column x 4 row grid (each player a compact 4.5x4 block); the two sides
  * face each other across a ~4 tile gap (inside sight range 6, so the battle
  * starts immediately).
  */
 export function formationPoint(zone: BenchmarkZone, side: 'west' | 'east', playerIndex: number, companyIndex: number): Point {
-  const position = playerIndex * EXTRA_COMPANIES_PER_PLAYER + companyIndex; // 0..27 per side
-  const column = Math.floor(position / 4); // 0..6
+  const position = playerIndex * EXTRA_COMPANIES_PER_PLAYER + companyIndex; // 0..35 per side
+  const column = Math.floor(position / 4); // 0..8
   const row = position % 4; // 0..3
   const direction = side === 'west' ? -1 : 1;
   return {
@@ -145,7 +146,7 @@ export function formationPoint(zone: BenchmarkZone, side: 'west' | 'east', playe
 }
 
 /**
- * Spawns the 12 extra companies per player at tick 0 via the public
+ * Spawns the 18 extra companies per player at tick 0 via the public
  * spawnUnit API (normal stats, countPopulation = true). Must be called
  * before the first simulation tick for full reproducibility.
  */

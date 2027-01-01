@@ -75,16 +75,16 @@ describe('benchmark scenario config', () => {
 });
 
 describe('benchmark pre-population (deliberate, documented)', () => {
-  it('spawns 14 extra real companies per player at tick 0 with normal population accounting', () => {
+  it('spawns 18 extra real companies per player at tick 0 with normal population accounting', () => {
     const simulation = createBenchmarkSimulation();
     const registry = simulation.registry;
     const report = populateBenchmarkScenario(simulation.state, registry);
-    expect(EXTRA_COMPANIES_PER_PLAYER).toBe(14);
+    expect(EXTRA_COMPANIES_PER_PLAYER).toBe(18);
     expect(report.companiesSpawned).toBe(8 * EXTRA_COMPANIES_PER_PLAYER);
     expect(report.soldiersAdded).toBe(8 * EXTRA_COMPANIES_PER_PLAYER * 10);
     expect(report.totalCompanies).toBe(8 * (EXTRA_COMPANIES_PER_PLAYER + 1));
     expect(report.totalSoldiers).toBe(8 * (EXTRA_COMPANIES_PER_PLAYER + 1) * 10);
-    // 14 extra + 1 initial company + 1 scout = 16 of the 20 population cap.
+    // 18 extra + 1 initial company + 1 scout = 20 of the 20 population cap.
     for (const player of simulation.state.players) {
       expect(player.usedPopulation).toBe(EXTRA_COMPANIES_PER_PLAYER + 2);
       expect(player.usedPopulation).toBeLessThanOrEqual(registry.balance.armyLimit);
@@ -104,7 +104,7 @@ describe('benchmark pre-population (deliberate, documented)', () => {
     for (const zone of BENCHMARK_ZONES) {
       for (const playerId of [...zone.westPlayers, ...zone.eastPlayers]) {
         const companies = simulation.state.units.filter(
-          (unit) => unit.ownerId === playerId && unit.maxMembers > 1 && Math.abs(unit.x - zone.center.x) <= 12 && Math.abs(unit.y - zone.center.y) <= 6,
+          (unit) => unit.ownerId === playerId && unit.maxMembers > 1 && Math.abs(unit.x - zone.center.x) <= 16 && Math.abs(unit.y - zone.center.y) <= 6,
         );
         expect(companies.length).toBeGreaterThanOrEqual(EXTRA_COMPANIES_PER_PLAYER - 2);
       }
@@ -191,7 +191,7 @@ describe('benchmark metrics', () => {
     populateBenchmarkScenario(simulation.state, simulation.registry);
     const view = simulation.getView(0);
     const central = countSprites(view, { center: { x: 64, y: 64 }, zoom: 1, viewport: DEFAULT_VIEWPORT });
-    // Tick 0: the central zones hold 1,120 pre-placed soldiers; fog and screen
+    // Tick 0: the central zones hold 1,440 pre-placed soldiers; fog and screen
     // edges hide some, but the strict per-member count must be substantial.
     expect(central.memberSprites).toBeGreaterThanOrEqual(700);
     expect(central.memberSprites).toBeLessThanOrEqual(central.viewSoldiers);
@@ -235,7 +235,7 @@ describe('headless benchmark scenario (long run)', () => {
     { timeout: 180_000 },
     () => {
       const result = runHeadlessBenchmark({ maxTicks: 3600, sampleEvery: 300, bestCameraStep: 8 });
-      expect(result.populate.companiesSpawned).toBe(112);
+      expect(result.populate.companiesSpawned).toBe(144);
       expect(result.status).toBe('playing');
       expect(result.samples.some((sample) => sample.tick >= 3000 && sample.onScreenSoldiers >= MIN_VISIBLE_SOLDIER_SPRITES)).toBe(true);
       expect(result.maxOnScreenSoldiers).toBeGreaterThanOrEqual(MIN_VISIBLE_SOLDIER_SPRITES);

@@ -107,7 +107,6 @@ export function canSeeEntity(state: GameState, playerId: number, entity: Entity)
   const viewer = state.players[playerId];
   const owner = state.players[entity.ownerId];
   if (!viewer || !owner) return false;
-  if (viewer.team === owner.team) return true;
   return isTileVisible(state, playerId, entity);
 }
 
@@ -128,6 +127,7 @@ function publicPlayer(player: PlayerState): PublicPlayer {
 
 function filteredUnit(state: GameState, viewer: PlayerState, unit: UnitEntity): UnitEntity {
   if (unit.ownerId === viewer.id) return unit;
+  const previousVisible = isTileVisible(state, viewer.id, { x: unit.previousX, y: unit.previousY });
   return {
     ...unit,
     orders: [],
@@ -137,6 +137,15 @@ function filteredUnit(state: GameState, viewer: PlayerState, unit: UnitEntity): 
     yardId: undefined,
     lastOrder: undefined,
     carryingGold: 0,
+    previousX: previousVisible ? unit.previousX : unit.x,
+    previousY: previousVisible ? unit.previousY : unit.y,
+    combatOrigin: undefined,
+    suppressedTargetId: undefined,
+    suppressedUntilTick: undefined,
+    setupProgress: 0,
+    stuckTicks: 0,
+    pathRevision: 0,
+    cooldown: 0,
   };
 }
 
@@ -161,6 +170,10 @@ function filteredBuilding(state: GameState, viewer: PlayerState, building: Build
     targetId: undefined,
     cooldown: 0,
     attackFlash: 0,
+    gateOpen: undefined,
+    gateOpenTicks: undefined,
+    repairActive: undefined,
+    active: false,
     lastSeen: true,
   };
 }
@@ -197,6 +210,9 @@ export function getGameView(state: GameState, playerId: number): GameView {
       return filteredBuilding(state, viewer, building, visible);
     });
   const terrain = state.map.terrain.map((terrain, index) => viewer.explored[index] ? terrain : 'unknown' as const);
+  const starts = state.map.starts
+    .filter((start) => viewer.explored[tileIndex(state.map, Math.round(start.x), Math.round(start.y))])
+    .map((start) => ({ ...start }));
   const goldVeins = state.map.goldVeins
     .filter((vein) => viewer.explored[tileIndex(state.map, Math.round(vein.x), Math.round(vein.y))])
     .map((vein) => {
@@ -208,7 +224,7 @@ export function getGameView(state: GameState, playerId: number): GameView {
     tick: state.tick,
     status: state.status,
     winningTeam: state.winningTeam,
-    map: { ...state.map, terrain, goldVeins },
+    map: { ...state.map, terrain, goldVeins, starts },
     playerId,
     player: viewer,
     players: state.players.map(publicPlayer),

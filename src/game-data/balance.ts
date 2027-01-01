@@ -85,6 +85,27 @@ export const BALANCE = {
   },
 } as const;
 
+/**
+ * AI-only pacing limits. These do not change unit stats, resources or vision:
+ * every difficulty plays by the same rules, but Easy deliberately keeps a
+ * small defensive force and Normal/Hard cannot endlessly queue an army.
+ */
+export const AI_BALANCE = {
+  thinkTicks: { easy: 90, normal: 45, hard: 25 },
+  productionTicks: { easy: 360, normal: 240, hard: 180 },
+  initialProductionTicks: { easy: 600, normal: 300, hard: 180 },
+  attackTicks: { easy: 1800, normal: 720, hard: 480 },
+  initialAttackTicks: { easy: 1800, normal: 600, hard: 300 },
+  armyThreshold: { easy: 2, normal: 4, hard: 3 },
+  populationCap: { easy: 6, normal: 12, hard: 16 },
+  maxQueuedOrders: { easy: 1, normal: 2, hard: 3 },
+  attackGroupSize: { easy: 1, normal: 5, hard: 7 },
+  easy: {
+    raidRangeTiles: 14,
+    defenseLeashTiles: 6,
+  },
+} as const;
+
 export type BalanceConfig = typeof BALANCE;
 
 /**

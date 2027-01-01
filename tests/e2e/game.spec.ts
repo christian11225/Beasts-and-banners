@@ -31,6 +31,22 @@ async function placeReadyBuilding(page: Page): Promise<void> {
   throw new Error(`No valid placement preview found. Last hint: ${lastHint}`);
 }
 
+async function unitClip(page: Page, unitId: number) {
+  const viewport = await page.locator('#game-viewport').boundingBox();
+  if (!viewport) throw new Error('Missing game viewport bounds');
+  const point = await page.evaluate((id) => {
+    const session = window.__BEASTS_DEV__!.session;
+    const unit = session.simulation.state.units.find((candidate) => candidate.id === id)!;
+    return session['renderer'].projectEntity(unit);
+  }, unitId);
+  return {
+    x: viewport.x + point.x - 80,
+    y: viewport.y + point.y - 80,
+    width: 160,
+    height: 160,
+  };
+}
+
 test('skirmish setup persists per-AI difficulty and supports team presets', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -232,7 +248,25 @@ test('reaches a real defeat result and supports Rematch and Back to Skirmish', a
   await page.goto('/');
   await page.click('#quick-button');
   await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
-  await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.advance(8000));
+  // Isolate the result/Rematch UI from AI pacing with a real, lethal combat
+  // action. The separate production-integration test covers a full AI Conquest.
+  await page.evaluate(() => {
+    const simulation = window.__BEASTS_DEV__!.session.simulation;
+    const state = simulation.state;
+    const humanKeep = state.buildings.find((building) => building.ownerId === 0 && building.typeId === 'keep')!;
+    const attacker = state.units.find((unit) => unit.ownerId === 1 && unit.maxMembers > 1)!;
+    const center = { x: humanKeep.x + (humanKeep.width - 1) / 2, y: humanKeep.y + (humanKeep.height - 1) / 2 };
+    attacker.x = center.x + 1;
+    attacker.y = center.y;
+    attacker.previousX = attacker.x;
+    attacker.previousY = attacker.y;
+    humanKeep.health = 1;
+    state.players[1].ai.nextThinkTick = Number.MAX_SAFE_INTEGER;
+    state.players[1].visible.fill(1);
+    const result = simulation.issue({ type: 'attack', playerId: 1, unitIds: [attacker.id], targetId: humanKeep.id });
+    if (!result.ok) throw new Error(result.reason ?? 'Could not issue the test attack');
+    simulation.tick();
+  });
   await expect(page.getByRole('heading', { name: 'Defeat' })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-modal="rematch"]')).toBeVisible();
   await page.click('[data-modal="rematch"]');
@@ -241,5 +275,78 @@ test('reaches a real defeat result and supports Rematch and Back to Skirmish', a
   await page.click('#pause-button');
   await page.click('[data-modal="exit"]');
   await expect(page.getByRole('heading', { name: 'Skirmish Setup' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('animates melee sword swings during real combat', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/');
+  await page.click('#quick-button');
+  await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
+  const attackerId = await page.evaluate(() => {
+    const session = window.__BEASTS_DEV__!.session;
+    const simulation = session.simulation;
+    const state = simulation.state;
+    const attacker = state.units.find((unit) => unit.ownerId === 0 && unit.maxMembers > 1)!;
+    const defender = state.units.find((unit) => unit.ownerId === 1 && unit.maxMembers > 1)!;
+    const origin = { x: attacker.x, y: attacker.y };
+    defender.x = origin.x + 1; defender.y = origin.y;
+    defender.previousX = defender.x; defender.previousY = defender.y;
+    state.players[1].ai.nextThinkTick = Number.MAX_SAFE_INTEGER;
+    state.players[0].visible.fill(1);
+    state.players[1].visible.fill(1);
+    const result = simulation.issue({ type: 'attack', playerId: 0, unitIds: [attacker.id], targetId: defender.id });
+    if (!result.ok) throw new Error(result.reason ?? 'Could not start the melee test');
+    session['renderer'].centerOn(attacker);
+    return attacker.id;
+  });
+  await page.waitForFunction(() => {
+    const session = window.__BEASTS_DEV__!.session;
+    return session['renderer']['effects'].some((effect) => effect.kind === 'melee');
+  }, undefined, { timeout: 5000 });
+  const clip = await unitClip(page, attackerId);
+  const first = await page.screenshot({ path: testInfo.outputPath('melee-swing-a.png'), clip });
+  await page.waitForTimeout(90);
+  const second = await page.screenshot({ path: testInfo.outputPath('melee-swing-b.png'), clip });
+  expect(first.equals(second)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('animates Gold Cart loading work', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/');
+  await page.click('#quick-button');
+  await expect(page.locator('#game-viewport canvas')).toBeVisible({ timeout: 30_000 });
+  await page.click('[data-action="enqueue"][data-id="gold-yard"]');
+  await page.evaluate(() => window.__BEASTS_DEV__!.session.simulation.advance(301));
+  await placeReadyBuilding(page);
+  await page.waitForFunction(() => window.__BEASTS_DEV__!.session.simulation.state.units.some((unit) => unit.ownerId === 0 && unit.typeId === 'gold-cart'), undefined, { timeout: 5000 });
+  const cartId = await page.evaluate(() => {
+    const session = window.__BEASTS_DEV__!.session;
+    const state = session.simulation.state;
+    const cart = state.units.find((unit) => unit.ownerId === 0 && unit.typeId === 'gold-cart')!;
+    const yard = state.buildings.find((building) => building.ownerId === 0 && building.typeId === 'gold-yard')!;
+    const vein = state.map.goldVeins[0];
+    cart.x = vein.x; cart.y = vein.y; cart.previousX = vein.x; cart.previousY = vein.y;
+    cart.harvestPhase = 'loading';
+    session['registry'].balance.cartLoadTicks = 6000;
+    cart.harvestTimer = 3000;
+    cart.state = 'harvesting';
+    cart.veinId = vein.id;
+    cart.yardId = yard.id;
+    cart.orders = [];
+    state.players[1].ai.nextThinkTick = Number.MAX_SAFE_INTEGER;
+    session['renderer'].centerOn(cart);
+    return cart.id;
+  });
+  await page.waitForTimeout(100);
+  const clip = await unitClip(page, cartId);
+  const first = await page.screenshot({ path: testInfo.outputPath('cart-work-a.png'), clip });
+  await page.waitForTimeout(150);
+  const second = await page.screenshot({ path: testInfo.outputPath('cart-work-b.png'), clip });
+  expect(first.equals(second)).toBe(false);
+  expect(await page.evaluate((id) => window.__BEASTS_DEV__!.session.simulation.state.units.find((unit) => unit.id === id)?.harvestPhase, cartId)).toBe('loading');
   expect(errors).toEqual([]);
 });

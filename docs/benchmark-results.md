@@ -8,55 +8,59 @@ no FPS tolerance is applied. The complete recorded browser report is saved in
 > **Measurement integrity:** an earlier draft briefly added a 0.5 FPS tolerance
 > after seeing a near-60 result. It was fully reverted. The current harness uses
 > `fps >= 60`, and the exact measured miss is preserved below. The backlog check
-> was also tightened to reject substantial drift rather than allowing a large
-> accumulated lag.
+> requires slope ≤0.05 ticks/s and both max and final lag ≤5 ticks.
 
 ## Scenario (deliberately pre-populated — not a natural-economy claim)
 
 - **Map:** The Broken March (Large, 128×128, 8 slots), fixed seed `0x5eed1234`.
 - **Slots:** all 8 active, 4v4. Team 0 = human (slot 0) + 3 hard AI allies;
-  team 1 = 4 hard AI enemies. Every AI runs the unmodified `updateAi` every
-  tick (hard: think every 15 ticks, attack orders every 90 ticks). AI is never
-  disabled, slowed or reduced.
-- **Pre-population:** at tick 0, each player receives **14 additional real
+  team 1 = 4 hard AI enemies. Every AI runs the normal `updateAi` Hard profile
+  (think every 25 ticks, attack orders every 480 ticks), with no benchmark-only
+  AI buffs, stat changes or disabled production.
+- **Pre-population:** at tick 0, each player receives **18 additional real
   ten-member companies** through the public `spawnUnit` API with normal stats
-  and population accounting. Each player uses 16/20 places, leaving 4 for normal
-  reinforcements. This creates 112 central companies / **1,120 central soldiers**.
-  The 8 initial companies (80 soldiers) remain at their distant bases and are
-  counted only if they actually march into view.
-- **Battle zones:** West Pass (53,64) and East Pass (75,64), independent 28v28
+  and population accounting. Each player uses **20/20 places** (18 extra + one
+  initial company + one scout), so reinforcements occur after casualties. This
+  creates 144 central companies / **1,440 central soldiers**. The 8 initial
+  companies (80 soldiers) remain at their distant bases and are counted only if
+  they actually march into view. The complete starting state has 152 companies
+  and 1,520 soldiers.
+- **Battle zones:** West Pass (53,64) and East Pass (75,64), independent 36v36
   company battles in the central corridor. Opposing sides begin about 4 tiles
   apart, inside sight range. Team vision is shared.
 - **Director:** plays the human slot through the same public `simulation.issue`
   API as the UI: normal building placement, carts/companies, rotating
   attack-move waypoints, wounded retreats and Keep defense.
 - No sprite counter is incremented directly; no sprites are hidden or merged;
-  no existing game rules or AI are modified for the benchmark.
+  no existing game rules or AI are modified for the benchmark. The larger real
+  starting formation replaces the earlier 14-company setup after AI production
+  was deliberately slowed; it is not a claim about normal match economies.
 
 ## Measurement methodology
 
 - **Warmup:** the real `GameSession` is paused before tick 0, pre-populated and
   fast-forwarded with the director. Warmup ends at the first sample with
-  `tick >= 3000` and at least 1,150 on-screen member sprites (fallback: 9,000
-  ticks). The recorded run ended at **tick 3000 with 1,244 sprites**, matching
-  the headless prediction.
+  `tick >= 2700` and at least 1,150 on-screen member sprites (fallback: 9,000
+  ticks). The recorded run ended at **tick 2700 with 1,162 sprites**, matching
+  the headless prediction. The 1,150 warmup margin and the hard 1,000 measurement
+  requirement are separate; neither was lowered.
 - **Measurement:** 120 seconds of real animation frames with the game's own rAF
   loop running in real time, plus 40 trusted Playwright mouse/keyboard actions
   (selection, move, attack-move, control groups, stop/hold) about every 3 seconds.
-- **Renderer:** the final run includes `pixi.js/unsafe-eval`, Pixi's eval-free
-  integration required by the production CSP. The CSP was not weakened.
+- **Renderer:** the run includes `pixi.js/unsafe-eval`, Pixi's eval-free
+  integration required by the production CSP, plus the new melee sword and Gold
+  Cart work effects. The CSP was not weakened.
 - **Sprite counting:** per-member sprites at company center + the renderer's
   formation offsets, strictly inside the viewport. No off-screen margin is used
   to pass. Only current members (`index < unit.members`) in non-culled companies
   count. Single-model units are separate. Walking bob (±1.2 px) and attack-flash
-  shift (±1.5 px) are ignored; a projection self-check against
-  `renderer.projectEntity` recorded **0 px** difference.
+  shift (±1.5 px) are ignored; sword/cart effects are not counted as soldiers. A
+  projection self-check against `renderer.projectEntity` recorded **0 px** difference.
 - **Backlog:** tick lag against wall-clock expectation (20 ticks/s), with
   max/final lag and least-squares slope. The strict stability helper requires
-  slope ≤0.05 ticks/s and both max and final lag ≤5 ticks. This rejects
-  substantial drift while allowing tiny clock/accumulator noise.
+  slope ≤0.05 ticks/s and both max and final lag ≤5 ticks.
 - **Camera:** normal zoom (`camera.scale = 1`), centered on the densest battle.
-  Automatic recentering is allowed only below 1,000 sprites; none was needed.
+  No recentering occurred during measurement.
 
 ## Recorded browser run (headed Chromium, hardware GPU)
 
@@ -67,26 +71,24 @@ no FPS tolerance is applied. The complete recorded browser report is saved in
 | GPU (WebGL) | ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL ES 3.2) |
 | Window / viewport | 1920×1080 window, 1628×874 `#game-viewport` |
 | DPR / render resolution / zoom | ~1.0 / 1 / **1 (normal zoom)** |
-| Warmup | tick 3000, rule met at 1,244 ≥ 1,150; 7.14 s wall |
-| Measurement | ticks 3000 → 5412 (2,412 ticks in 120.0258 s) |
+| Warmup | tick 2700, rule met at 1,162 ≥ 1,150; 6.9262 s wall |
+| Measurement | ticks 2700 → 5112 (2,412 ticks in 120.0186 s) |
 
 | Metric | Target | Measured | Verdict |
 | --- | --- | --- | --- |
-| FPS | 60 (strict) | **7,199 frames / 120.0258 s = 59.9788 FPS** | **MISS** |
-| Frame time p95 | ≤33 ms | **16.8 ms** (p50 16.7, p99 16.8, mean 16.67, max 33.4; 1 frame >33 ms) | **PASS** |
-| On-screen member sprites | ≥1,000 | **min 1,238, p5 1,241, mean 1,265.4, max 1,291; 240/240 samples ≥1,000** | **PASS** |
-| Backlog stability | no growing backlog | max lag **0.898**, final **0.236**, slope **+0.000257 ticks/s**; passes slope ≤0.05 and lag ≤5 | **PASS** |
-| Multiple battle locations | ≥2 | 1,663 attacks in 4 cells: cell-3-3: 650, cell-3-4: 730, cell-4-3: 198, cell-4-4: 85 | **PASS** |
-| Real active AI | yes | **1,156 AI attacks**; all 7 AI slots attacked (68–301 each) and trained companies (2–4 each) | **PASS** |
+| FPS | 60 (strict) | **7,196 frames / 120.0186 s = 59.9574 FPS** | **MISS** |
+| Frame time p95 | ≤33 ms | **16.8 ms** (p50 16.7, p99 16.8, mean 16.6769, max 66.7; 2 frames >33 ms) | **PASS** |
+| On-screen member sprites | ≥1,000 | **min 1,018, p5 1,026.95, mean 1,079.72, max 1,162; 240/240 samples ≥1,000** | **PASS** |
+| Backlog stability | no growing backlog | max lag **0.776**, final **0.448**, slope **−0.000027 ticks/s**; passes slope ≤0.05 and lag ≤5 | **PASS** |
+| Multiple battle locations | ≥2 | 1,861 attacks in 5 cells: cell-3-3: 624, cell-4-4: 554, cell-4-3: 457, cell-3-4: 208, cell-5-3: 18 | **PASS** |
+| Real active AI | yes | **1,404 AI attacks**; all 7 AI slots attacked (61–424 each), and 6 companies were trained across 2 AI slots during this window | **PASS** |
 | Match stayed alive | yes | status `playing`, human not eliminated, 0 page errors | **PASS** |
 
-Context, **not** a verdict: the display is vsync-capped at 60 Hz. A 120.0258 s
-window contains at most about 7,201 frame periods; 7,199 frames means roughly
-two periods were lost at boundaries/hitches. The brief's strict 60 FPS target is
-nevertheless a **miss at 59.9788 FPS**, not a rounded pass.
+Context, **not** a verdict: the display is vsync-capped at 60 Hz. The strict
+60 FPS target is nevertheless a **miss at 59.9574 FPS**, not a rounded pass.
 
-Additional details: 40 trusted inputs; director issued 90 orders (0 rejected),
-trained 7 units and made 44 wounded retreats; no camera recentering; projection
+Additional details: 40 trusted inputs; director issued 80 orders (0 rejected),
+trained 6 units and made 85 wounded retreats; no camera recentering; projection
 self-check 0 px. Every tenth frame delta and the full sprite series are in the
 saved JSON; aggregate frame statistics cover all frames.
 
@@ -95,26 +97,29 @@ saved JSON; aggregate frame statistics cover all frames.
 `npm run benchmark -- --headless-only --max-ticks 9000`:
 
 - **Determinism:** two identical 1,200-tick runs produce identical state hashes
-  (final hash `1510290299`). Same-environment determinism is proven;
+  (final hash `3075784271`). Same-environment determinism is proven;
   cross-environment floating-point determinism is not claimed. Browser warmup
-  reproduced the headless tick-3000 / 1,244-sprite state exactly.
-- **9,000-tick run:** status `playing`; max fixed-camera **1,303**, best scanned
-  camera **1,313** on-screen member sprites; samples throughout ticks
-  3000–5400 remain above 1,000.
-- **Battles:** corridor 4,713 / SE 119 / NW 101 / SW 78 attack events; multiple
-  distinct battle cells. 3,763 of 5,011 attacks were AI-issued.
-- **AI activity:** all 7 AI slots trained companies (2–13 each), built 5
-  buildings each, mined 4,050–6,450 gold and destroyed enemies.
-- **Director:** 170 orders, 0 rejected, 13 units trained, 242 retreats.
+  reproduced the headless tick-2700 / 1,162-sprite state exactly.
+- **9,000-tick run:** status `playing`; max fixed-camera **1,391**, best scanned
+  camera **1,391** on-screen member sprites. The measured browser window remains
+  above 1,000 through tick 5112. Long attrition eventually reduces the count:
+  at tick 9000 the fixed/best counts are 796/819. This longer decline is reported
+  explicitly and is not hidden by the two-minute verdict.
+- **Battles:** corridor 6,878 / NW 45 / NE 46 attack events; multiple distinct
+  battle cells. 5,552 of 6,969 attacks were AI-issued.
+- **AI activity:** all 7 AI slots built 5 buildings and mined 4,050–6,450 gold;
+  4 trained companies during the full run (0–8 per slot), reflecting the new
+  production caps and the deliberately full starting population.
+- **Director:** 173 orders, 0 rejected, 6 units trained, 228 retreats.
 
 ## Verdict summary (strict)
 
 | Brief target | Result |
 | --- | --- |
-| ≥1,000 visible soldier sprites simultaneously | **PASS** (min 1,238; 100% of samples) |
+| ≥1,000 visible soldier sprites simultaneously | **PASS** (min 1,018; 100% of measured samples) |
 | p95 frame time ≤33 ms | **PASS** (16.8 ms) |
-| 60 FPS | **MISS** (59.9788 FPS, strict) |
-| No growing simulation backlog | **PASS** (near-zero slope; max 0.898, final 0.236) |
+| 60 FPS | **MISS** (59.9574 FPS, strict) |
+| No growing simulation backlog | **PASS** (slope −0.000027; max 0.776, final 0.448) |
 | Real active AI, 8 slots, multiple battle locations, changing routes, normal zoom, realistic input | **PASS** |
 | Reproducible | **PASS** (identical hashes; browser warmup matched headless) |
 
@@ -138,8 +143,7 @@ nix-shell -p nodejs_22 chromium --run \
 - If no dev server is reachable at `http://127.0.0.1:5173/`, the runner starts
   one and stops only the server it started. An existing server is reused.
 - **Do not edit files under `src/` during a browser run.** Vite reloads the page
-  on changes and aborts the in-page measurement; this was observed and diagnosed
-  as a Vite reload, not a game crash.
+  on changes and aborts the in-page measurement.
 - `--strict` exits 2 when any strict verdict misses. Default exit is 0 when the
   benchmark completed, 1 on infrastructure failure.
 

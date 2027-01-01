@@ -90,11 +90,13 @@ ends when only one team remains (Conquest); the results screen offers **Rematch*
 
 ## AI difficulty reference
 
-| Difficulty | Think interval | Attack interval | Attacks when army ≥ | Behavior |
+| Difficulty | Think interval | Attack interval | Attack threshold / group | Behavior |
 |---|---|---|---|---|
-| Easy | 60 ticks (3 s) | 240 ticks (12 s) | 5 companies | Reacts slowly, attacks with a larger army. |
-| Normal | 30 ticks (1.5 s) | 140 ticks (7 s) | 3 companies | Balances production and pressure. |
-| Hard | 15 ticks (0.75 s) | 90 ticks (4.5 s) | 2 companies | Reacts faster, builds counters, withdraws from fortified gates to prepare siege. |
+| Easy | 90 ticks (4.5 s) | 1,800 ticks (90 s) | 2 / 1 company | Mainly defensive; 6 military places, production every 18 s, leashed Keep defense and occasional raids only against visible nearby units. |
+| Normal | 45 ticks (2.25 s) | 720 ticks (36 s) | 4 / up to 5 companies | 12 military places, production every 12 s, with a home reserve. |
+| Hard | 25 ticks (1.25 s) | 480 ticks (24 s) | 3 / up to 7 companies | 16 military places, production every 9 s; builds counters and withdraws from fortified gates to prepare siege. |
 
-(Intervals from `THINK_INTERVAL`, `ATTACK_INTERVAL` and `ARMY_THRESHOLD` in
-[`src/simulation/ai.ts`](../src/simulation/ai.ts), at 20 ticks per second.)
+(Intervals from `AI_BALANCE` in
+[`src/game-data/balance.ts`](../src/game-data/balance.ts), at 20 ticks per second.
+Every difficulty uses the same fog-filtered information as the human player;
+hidden units are not live targets and unexplored starts are not attack destinations.)

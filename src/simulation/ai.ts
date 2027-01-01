@@ -1,14 +1,11 @@
+import { AI_BALANCE } from '../game-data/balance';
 import { issueCommand } from './commands';
 import { autoPlaceAiBuilding, hasActiveRole, productionBlockReason } from './economy';
 import { distance, distanceSquared, tileIndex } from './geometry';
 import type { BuildingRole, RulesRegistry, UnitRole, UnitRules } from './rules';
 import { buildingCenter, entityPoint, getBuilding } from './state';
-import type { AiDifficulty, BuildingEntity, Entity, GameState, GameView, PlayerState, Point, UnitEntity } from './types';
-import { getGameView } from './visibility';
-
-const THINK_INTERVAL: Record<AiDifficulty, number> = { easy: 60, normal: 30, hard: 15 };
-const ATTACK_INTERVAL: Record<AiDifficulty, number> = { easy: 240, normal: 140, hard: 90 };
-const ARMY_THRESHOLD: Record<AiDifficulty, number> = { easy: 5, normal: 3, hard: 2 };
+import type { BuildingEntity, Entity, GameState, GameView, PlayerState, Point, UnitEntity } from './types';
+import { getGameView, isTileVisible } from './visibility';
 
 function ownBuildings(state: GameState, playerId: number, role?: BuildingRole, registry?: RulesRegistry): BuildingEntity[] {
   return state.buildings.filter((building) => {
@@ -40,14 +37,38 @@ function militaryUnits(state: GameState, registry: RulesRegistry, playerId: numb
   });
 }
 
+function militaryOrders(state: GameState, registry: RulesRegistry, playerId: number) {
+  return state.buildings
+    .filter((building) => building.ownerId === playerId)
+    .flatMap((building) => building.queue.filter((order) => {
+      const rules = registry.getUnit(order.unitTypeId);
+      return Boolean(rules?.weapon && rules.role !== 'scout' && rules.role !== 'economy');
+    }));
+}
+
+function militaryPopulation(state: GameState, registry: RulesRegistry, playerId: number): number {
+  const active = militaryUnits(state, registry, playerId).reduce((sum, unit) => sum + unit.population, 0);
+  const reserved = militaryOrders(state, registry, playerId).reduce((sum, order) => {
+    const rules = registry.getUnit(order.unitTypeId);
+    return sum + (rules?.population ?? order.population);
+  }, 0);
+  return active + reserved;
+}
+
 function enemyTeam(view: GameView, entity: Entity): number | undefined {
   return view.players.find((player) => player.id === entity.ownerId)?.team;
 }
 
-function visibleEnemies(view: GameView): Entity[] {
-  const ownTeam = view.players.find((player) => player.id === view.playerId)?.team;
+/**
+ * AI target selection is deliberately restricted to the same current-vision
+ * information a human receives. Explored buildings may be remembered separately
+ * as last-seen destinations, but never as live units or live health/target data.
+ */
+function visibleEnemies(state: GameState, view: GameView, player: PlayerState): Entity[] {
   return [...view.units, ...view.buildings].filter((entity) => (
-    enemyTeam(view, entity) !== ownTeam && (entity.kind === 'unit' || !view.selectedLastSeen.has(entity.id))
+    enemyTeam(view, entity) !== player.team
+    && !view.selectedLastSeen.has(entity.id)
+    && isTileVisible(state, player.id, entityPoint(entity))
   ));
 }
 
@@ -59,28 +80,75 @@ function tryDefense(state: GameState, registry: RulesRegistry, view: GameView, p
   const keep = ownBuildings(state, player.id, 'keep', registry)[0];
   if (!keep) return false;
   const center = buildingCenter(keep);
-  const threats = visibleEnemies(view).filter((entity) => entity.kind === 'unit' && distance(entityPoint(entity), center) <= 11);
+  const threats = visibleEnemies(state, view, player).filter((entity) => entity.kind === 'unit' && distance(entityPoint(entity), center) <= 11);
   if (threats.length === 0) return false;
   const defenders = militaryUnits(state, registry, player.id).filter((unit) => distance(unit, center) <= 13);
   if (defenders.length === 0) return false;
   const target = nearestEntity(center, threats);
   if (!target) return false;
-  const result = issueCommand(state, registry, {
+
+  // Easy defends a small area instead of chasing a visible target across the
+  // map. Attack-move retains the normal automatic-target leash and resumes the
+  // defensive route after combat.
+  if (player.difficulty === 'easy') {
+    const targetPoint = entityPoint(target);
+    const leash = AI_BALANCE.easy.defenseLeashTiles;
+    const point = {
+      x: center.x + Math.max(-leash, Math.min(leash, targetPoint.x - center.x)),
+      y: center.y + Math.max(-leash, Math.min(leash, targetPoint.y - center.y)),
+    };
+    return issueCommand(state, registry, {
+      type: 'attackMove', playerId: player.id, unitIds: defenders.map((unit) => unit.id), point,
+    }).ok;
+  }
+
+  return issueCommand(state, registry, {
     type: 'attack', playerId: player.id, unitIds: defenders.map((unit) => unit.id), targetId: target.id,
-  });
-  return result.ok;
+  }).ok;
 }
 
-function tryScout(state: GameState, registry: RulesRegistry, player: PlayerState): void {
+function scoutingDestination(view: GameView, player: PlayerState, scout: UnitEntity): Point {
+  const map = view.map;
+  const center = { x: map.width / 2, y: map.height / 2 };
+  const previous = player.ai.scoutTarget;
+  let best: Point | undefined;
+  let bestScore = Number.POSITIVE_INFINITY;
+  const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+  for (let y = 0; y < map.height; y += 1) {
+    for (let x = 0; x < map.width; x += 1) {
+      const index = tileIndex(map, x, y);
+      if (!player.explored[index]) continue;
+      const terrain = map.terrain[index];
+      if (terrain === 'water' || terrain === 'forest' || terrain === 'rock' || terrain === 'unknown') continue;
+      const frontier = directions.some(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        return nx >= 0 && ny >= 0 && nx < map.width && ny < map.height && !player.explored[tileIndex(map, nx, ny)];
+      });
+      if (!frontier) continue;
+      const point = { x, y };
+      const backtrack = previous && distanceSquared(point, previous) < 9 ? 1000 : 0;
+      const score = distanceSquared(scout, point) * 0.08 + distance(point, center) + backtrack
+        + ((x * 13 + y * 7) % 5) * 0.001;
+      if (score < bestScore) {
+        best = point;
+        bestScore = score;
+      }
+    }
+  }
+  return best ?? { x: Math.floor(center.x), y: Math.floor(center.y) };
+}
+
+function tryScout(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
   if (state.tick < player.ai.nextScoutTick) return;
-  player.ai.nextScoutTick = state.tick + THINK_INTERVAL[player.difficulty] * 4;
+  const interval = AI_BALANCE.thinkTicks[player.difficulty] * (player.difficulty === 'easy' ? 6 : 4);
+  player.ai.nextScoutTick = state.tick + interval;
   const scouts = state.units.filter((unit) => unit.ownerId === player.id && registry.getUnit(unit.typeId)?.role === 'scout');
   const scout = scouts.find((unit) => unit.orders.length === 0);
   if (!scout) return;
-  const unexploredStarts = state.map.starts.filter((start) => !player.explored[tileIndex(state.map, Math.round(start.x), Math.round(start.y))]);
-  const destination = unexploredStarts.sort((a, b) => distanceSquared(scout, a) - distanceSquared(scout, b))[0]
-    ?? { x: Math.floor(state.map.width / 2), y: Math.floor(state.map.height / 2) };
-  issueCommand(state, registry, { type: 'move', playerId: player.id, unitIds: [scout.id], point: destination });
+  const destination = scoutingDestination(view, player, scout);
+  const result = issueCommand(state, registry, { type: 'move', playerId: player.id, unitIds: [scout.id], point: destination });
+  if (result.ok) player.ai.scoutTarget = { x: destination.x, y: destination.y };
 }
 
 function reserveGold(state: GameState, registry: RulesRegistry, player: PlayerState): number {
@@ -114,16 +182,28 @@ function tryEconomy(state: GameState, registry: RulesRegistry, player: PlayerSta
 
 function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
   if (!hasActiveRole(state, registry, player.id, 'barracks')) return;
-  const armySize = militaryUnits(state, registry, player.id).length;
   const reserve = reserveGold(state, registry, player);
-  const visibleWalls = view.buildings.some((building) => {
+
+  // Easy spends its military budget on a local tower when threatened, not on
+  // an offensive tech tree or a large expeditionary army.
+  if (player.difficulty === 'easy') {
+    const keep = ownBuildings(state, player.id, 'keep', registry)[0];
+    const threatened = keep && visibleEnemies(state, view, player).some((entity) => (
+      entity.kind === 'unit' && distance(entityPoint(entity), buildingCenter(keep)) <= 12
+    ));
+    if (threatened) ensureBuilding(state, registry, player, 'lightTower', reserve);
+    return;
+  }
+
+  const armySize = militaryUnits(state, registry, player.id).length;
+  const visibleWalls = visibleEnemies(state, view, player).some((building) => {
     const role = registry.getBuilding(building.typeId)?.role;
-    return (role === 'wall' || role === 'gate') && enemyTeam(view, building) !== player.team && !view.selectedLastSeen.has(building.id);
+    return building.kind === 'building' && (role === 'wall' || role === 'gate');
   });
   if ((player.difficulty === 'hard' && visibleWalls) || armySize >= 3) {
     ensureBuilding(state, registry, player, 'siegeWorkshop', reserve + 120);
   }
-  if (armySize >= (player.difficulty === 'easy' ? 5 : 2)) {
+  if (armySize >= 2) {
     ensureBuilding(state, registry, player, 'heavy', reserve + 180);
   }
   const outposts = ownBuildings(state, player.id, 'outpost', registry).length;
@@ -139,14 +219,15 @@ function unitScore(state: GameState, registry: RulesRegistry, view: GameView, pl
   if (unit.role === 'cavalry') score += player.difficulty === 'hard' ? 2 : 1;
   if (unit.role === 'siege' || unit.role === 'beast') score += player.difficulty === 'hard' ? 2 : 0.5;
   if (player.difficulty === 'hard' && unit.weapon) {
-    const enemies = view.units.filter((entity) => enemyTeam(view, entity) !== player.team);
+    const enemies = visibleEnemies(state, view, player).filter((entity) => entity.kind === 'unit');
     for (const enemy of enemies) {
       const armor = registry.getUnit(enemy.typeId)?.armor;
       if (armor) score += (unit.weapon.damageVs?.[armor] ?? 1) * 0.35;
     }
     const needsSiege = view.buildings.some((building) => {
       const role = registry.getBuilding(building.typeId)?.role;
-      return (role === 'wall' || role === 'gate') && enemyTeam(view, building) !== player.team;
+      return (role === 'wall' || role === 'gate') && enemyTeam(view, building) !== player.team
+        && !view.selectedLastSeen.has(building.id);
     });
     if (needsSiege && unit.weapon.targets.some((target) => target === 'wall' || target === 'gate')) score += 5;
   }
@@ -154,9 +235,13 @@ function unitScore(state: GameState, registry: RulesRegistry, view: GameView, pl
 }
 
 function tryProduction(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): boolean {
+  if (state.tick < AI_BALANCE.initialProductionTicks[player.difficulty]) return false;
+  if (state.tick < player.ai.nextProductionTick) return false;
+  if (militaryOrders(state, registry, player.id).length >= AI_BALANCE.maxQueuedOrders[player.difficulty]) return false;
+
   const producers = ownBuildings(state, player.id, undefined, registry).filter((building) => building.queue.length < registry.balance.maxProductionQueue);
   const armySize = militaryUnits(state, registry, player.id).length;
-  const advancedRoles: BuildingRole[] = ['heavy', 'siegeWorkshop'];
+  const advancedRoles: BuildingRole[] = player.difficulty === 'easy' ? [] : ['heavy', 'siegeWorkshop'];
   let reserve = reserveGold(state, registry, player);
   const advancedArmyThreshold = player.difficulty === 'easy' ? 5 : player.difficulty === 'hard' ? 2 : 3;
   if (armySize >= advancedArmyThreshold) {
@@ -168,17 +253,28 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
   const advancedProduction = advancedRoles.some((role) => (
     hasActiveRole(state, registry, player.id, role) || queuedRole(state, registry, player, role)
   ));
-  const reserveAdvancedPlaces = advancedProduction && armySize >= (player.difficulty === 'easy' ? 16 : 12);
-  const rotation: readonly UnitRole[][] = [
-    ['infantry'],
-    ['ranged'],
-    ['siege', 'beast', 'infantry'],
-    ['cavalry', 'beast'],
-  ];
+  const population = militaryPopulation(state, registry, player.id);
+  const populationCap = AI_BALANCE.populationCap[player.difficulty];
+  // Reserve places before the cap is reached, so a capped army can still
+  // contain advanced units instead of filling every slot with basic infantry.
+  const advancedReserve = advancedProduction ? (player.difficulty === 'hard' ? 3 : 2) : 0;
+  const rotation: readonly UnitRole[][] = player.difficulty === 'easy'
+    ? [['infantry'], ['ranged']]
+    : [
+      ['infantry'],
+      ['ranged'],
+      ['siege', 'beast', 'infantry'],
+      ['cavalry', 'beast'],
+    ];
   const preferredRoles = rotation[armySize % rotation.length];
   const candidates = registry.unitsForFaction(player.faction)
     .filter((unit) => !unit.canHarvest && unit.role !== 'scout')
-    .filter((unit) => !reserveAdvancedPlaces || unit.producer !== 'barracks')
+    .filter((unit) => player.difficulty !== 'easy' || unit.role === 'infantry' || unit.role === 'ranged')
+    .filter((unit) => {
+      const projected = population + unit.population;
+      if (projected > populationCap) return false;
+      return unit.producer !== 'barracks' || projected <= populationCap - advancedReserve;
+    })
     .filter((unit) => producers.some((building) => registry.getBuilding(building.typeId)?.role === unit.producer))
     .filter((unit) => player.gold - unit.cost >= reserve)
     .map((unit) => ({
@@ -192,17 +288,20 @@ function tryProduction(state: GameState, registry: RulesRegistry, view: GameView
       .sort((a, b) => a.queue.length - b.queue.length || a.id - b.id)[0];
     if (!producer) continue;
     if (productionBlockReason(state, registry, player.id, producer.id, candidate.unit.id)) continue;
-    return issueCommand(state, registry, {
+    const result = issueCommand(state, registry, {
       type: 'trainUnit', playerId: player.id, buildingId: producer.id, unitTypeId: candidate.unit.id,
-    }).ok;
+    });
+    if (result.ok) player.ai.nextProductionTick = state.tick + AI_BALANCE.productionTicks[player.difficulty];
+    return result.ok;
   }
   return false;
 }
 
 function tryAlliedAssist(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): boolean {
+  if (player.difficulty === 'easy') return false;
   const keep = ownBuildings(state, player.id, 'keep', registry)[0];
   if (!keep) return false;
-  const enemies = visibleEnemies(view);
+  const enemies = visibleEnemies(state, view, player);
   const ownKeepSafe = !enemies.some((entity) => entity.kind === 'unit' && distance(entityPoint(entity), buildingCenter(keep)) <= 10);
   if (!ownKeepSafe) return false;
   const alliedKeeps = view.buildings.filter((building) => {
@@ -213,7 +312,11 @@ function tryAlliedAssist(state: GameState, registry: RulesRegistry, view: GameVi
     const threat = nearestEntity(buildingCenter(alliedKeep), enemies.filter((entity) => entity.kind === 'unit' && distance(entityPoint(entity), buildingCenter(alliedKeep)) <= 12));
     if (!threat) continue;
     const army = militaryUnits(state, registry, player.id);
-    const helpers = army.slice(0, Math.max(1, Math.floor(army.length / 2)));
+    const groupSize = Math.min(
+      AI_BALANCE.attackGroupSize[player.difficulty],
+      Math.max(1, Math.floor(army.length / 2)),
+    );
+    const helpers = army.slice(0, groupSize);
     if (helpers.length === 0) return false;
     return issueCommand(state, registry, {
       type: 'attack', playerId: player.id, unitIds: helpers.map((unit) => unit.id), targetId: threat.id,
@@ -222,16 +325,50 @@ function tryAlliedAssist(state: GameState, registry: RulesRegistry, view: GameVi
   return false;
 }
 
-function tryAttack(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
-  if (state.tick < player.ai.attackTick) return;
+function tryEasyRaid(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
+  const keep = ownBuildings(state, player.id, 'keep', registry)[0];
+  if (!keep) return;
+  const center = buildingCenter(keep);
   const army = militaryUnits(state, registry, player.id);
-  if (army.length < ARMY_THRESHOLD[player.difficulty]) return;
+  if (army.length < AI_BALANCE.armyThreshold.easy) return;
+  const targets = visibleEnemies(state, view, player).filter((entity) => (
+    entity.kind === 'unit' && distance(entityPoint(entity), center) <= AI_BALANCE.easy.raidRangeTiles
+  ));
+  const target = nearestEntity(center, targets);
+  if (!target) return;
+  const raid = army
+    .filter((unit) => distance(unit, center) <= AI_BALANCE.easy.raidRangeTiles)
+    .slice(0, AI_BALANCE.attackGroupSize.easy);
+  if (raid.length === 0) return;
+  const result = issueCommand(state, registry, {
+    type: 'attack', playerId: player.id, unitIds: raid.map((unit) => unit.id), targetId: target.id,
+  });
+  if (result.ok) {
+    const point = entityPoint(target);
+    player.ai.targetPoint = { x: point.x, y: point.y };
+    player.ai.attackTick = state.tick + AI_BALANCE.attackTicks.easy;
+  }
+}
+
+function tryAttack(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
+  if (state.tick < AI_BALANCE.initialAttackTicks[player.difficulty]) return;
+  if (state.tick < player.ai.attackTick) return;
+  if (player.difficulty === 'easy') {
+    tryEasyRaid(state, registry, view, player);
+    return;
+  }
+
+  const allArmy = militaryUnits(state, registry, player.id);
+  if (allArmy.length < AI_BALANCE.armyThreshold[player.difficulty]) return;
+  // Keep a reserve at home instead of sending every company on every order.
+  const army = allArmy.slice(0, AI_BALANCE.attackGroupSize[player.difficulty]);
   const center = army.reduce((sum, unit) => ({ x: sum.x + unit.x / army.length, y: sum.y + unit.y / army.length }), { x: 0, y: 0 });
-  const enemies = visibleEnemies(view);
+  const enemies = visibleEnemies(state, view, player);
   const target = nearestEntity(center, enemies.filter((entity) => entity.kind !== 'building' || registry.getBuilding(entity.typeId)?.role !== 'wall'));
-  const visibleWall = nearestEntity(center, view.buildings.filter((building) => {
+  const visibleWall = nearestEntity(center, enemies.filter((building) => {
+    if (building.kind !== 'building') return false;
     const role = registry.getBuilding(building.typeId)?.role;
-    return (role === 'wall' || role === 'gate') && enemyTeam(view, building) !== player.team && !view.selectedLastSeen.has(building.id);
+    return role === 'wall' || role === 'gate';
   }));
 
   if (player.difficulty === 'hard' && visibleWall && distance(entityPoint(visibleWall), center) <= 10) {
@@ -249,7 +386,7 @@ function tryAttack(state: GameState, registry: RulesRegistry, view: GameView, pl
       type: 'attack', playerId: player.id, unitIds: siege.map((unit) => unit.id), targetId: visibleWall.id,
     });
     if (siegeResult.ok) {
-      player.ai.attackTick = state.tick + ATTACK_INTERVAL[player.difficulty];
+      player.ai.attackTick = state.tick + AI_BALANCE.attackTicks[player.difficulty];
       return;
     }
   }
@@ -259,24 +396,27 @@ function tryAttack(state: GameState, registry: RulesRegistry, view: GameView, pl
       type: 'attack', playerId: player.id, unitIds: army.map((unit) => unit.id), targetId: target.id,
     });
     if (result.ok) {
-      player.ai.targetPoint = { ...entityPoint(target) };
-      player.ai.attackTick = state.tick + ATTACK_INTERVAL[player.difficulty];
+      const point = entityPoint(target);
+      player.ai.targetPoint = { x: point.x, y: point.y };
+      player.ai.attackTick = state.tick + AI_BALANCE.attackTicks[player.difficulty];
       return;
     }
   }
 
   const lastSeen = view.buildings.filter((building) => view.selectedLastSeen.has(building.id) && enemyTeam(view, building) !== player.team);
   const remembered = nearestEntity(center, lastSeen);
-  const destination = remembered ? entityPoint(remembered) : state.map.starts
-    .filter((start) => distance(start, player.start) > 1)
+  // Unknown start locations are not attack destinations. A start becomes a
+  // valid destination only after this AI's own (or its team's) fog explored it.
+  const exploredStarts = view.map.starts.filter((start) => distance(start, player.start) > 1);
+  const destination = remembered ? entityPoint(remembered) : exploredStarts
     .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0];
   if (!destination) return;
   const result = issueCommand(state, registry, {
     type: 'attackMove', playerId: player.id, unitIds: army.map((unit) => unit.id), point: destination,
   });
   if (result.ok) {
-    player.ai.targetPoint = { ...destination };
-    player.ai.attackTick = state.tick + ATTACK_INTERVAL[player.difficulty];
+    player.ai.targetPoint = { x: destination.x, y: destination.y };
+    player.ai.attackTick = state.tick + AI_BALANCE.attackTicks[player.difficulty];
   }
 }
 
@@ -311,14 +451,14 @@ function runAiPlayer(state: GameState, registry: RulesRegistry, player: PlayerSt
   tryAdvancedBuildings(state, registry, view, player);
   const defending = tryDefense(state, registry, view, player);
   tryProduction(state, registry, view, player);
-  tryScout(state, registry, player);
+  tryScout(state, registry, view, player);
   if (!defending && !tryAlliedAssist(state, registry, view, player)) tryAttack(state, registry, view, player);
 }
 
 export function updateAi(state: GameState, registry: RulesRegistry): void {
   for (const player of state.players) {
     if (player.control !== 'ai' || player.eliminated || state.tick < player.ai.nextThinkTick) continue;
-    player.ai.nextThinkTick = state.tick + THINK_INTERVAL[player.difficulty];
+    player.ai.nextThinkTick = state.tick + AI_BALANCE.thinkTicks[player.difficulty];
     runAiPlayer(state, registry, player);
   }
 }

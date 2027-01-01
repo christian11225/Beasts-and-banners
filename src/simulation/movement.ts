@@ -211,7 +211,8 @@ function orderDestination(state: GameState, unit: UnitEntity, order: UnitOrder):
   if (order.type === 'attack' && order.targetId !== undefined) {
     const target = getEntity(state, order.targetId);
     if (target && canSeeEntity(state, unit.ownerId, target)) {
-      order.point = { ...entityPoint(target) };
+      const point = entityPoint(target);
+      order.point = { x: point.x, y: point.y };
       return order.point;
     }
     return order.point;
@@ -330,6 +331,12 @@ function updateUnitMovement(state: GameState, registry: RulesRegistry, unit: Uni
 
   const automaticTarget = unit.targetId === undefined ? undefined : getEntity(state, unit.targetId);
   const explicitTarget = order.type === 'attack' && order.targetId === unit.targetId;
+  if (automaticTarget && explicitTarget && !canSeeEntity(state, unit.ownerId, automaticTarget)) {
+    unit.targetId = undefined;
+    unit.combatOrigin = undefined;
+    unit.path = [];
+    unit.pathRevision = -1;
+  }
   if (automaticTarget && !explicitTarget) {
     const rules = registry.getUnit(unit.typeId);
     const visible = canSeeEntity(state, unit.ownerId, automaticTarget);

@@ -121,6 +121,7 @@ export function createInitialState(config: SkirmishConfig, map: SimulationMap, r
     ai: {
       nextThinkTick: 20 + id * 3,
       nextScoutTick: 40 + id * 5,
+      nextProductionTick: 0,
       attackTick: 0,
       lastArmySize: 0,
       stuckTicks: 0,

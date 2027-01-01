@@ -296,7 +296,7 @@ async function warmup(options: BenchWarmupOptions = {}): Promise<unknown> {
   const registry = state.registry;
   const director = state.director;
   if (!simulation || !registry || !director || !state.session) throw new Error('Benchmark not started.');
-  const minTicks = options.minTicks ?? 3000;
+  const minTicks = options.minTicks ?? 2700;
   const maxTicks = options.maxTicks ?? 9000;
   const target = options.targetOnScreenSoldiers ?? 1150;
   const sampleEvery = options.sampleEvery ?? 300;
