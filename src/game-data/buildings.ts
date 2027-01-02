@@ -200,7 +200,7 @@ const ROLE_STATS: Record<BuildingRole, RoleStats> = {
     weapon: null,
     targetRole: 'structure',
     tooltip:
-      'Gold drop-off. The first Gold Cart is included; replacement carts cost 100 gold. Carts drive here automatically to unload.',
+      `Gold drop-off. The first Gold Cart is included; replacement carts cost ${BALANCE.goldCart.replacementPrice} gold. Carts drive here automatically to unload.`,
     strongAgainst: [],
     weakAgainst: SIEGE_WEAK,
   },

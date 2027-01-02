@@ -62,3 +62,34 @@ test.describe('high-DPI selection', () => {
     await expect(page.locator('.selection-card').first()).toContainText('Scout Rider');
   });
 });
+
+test('clicks the whole rendered building sprite instead of only its tip', async ({ page }) => {
+  await openQuickMatch(page);
+  const viewport = await page.locator('#game-viewport').boundingBox();
+  if (!viewport) throw new Error('Missing viewport');
+  const points = await page.evaluate(() => {
+    const session = window.__BEASTS_DEV__!.session;
+    const renderer = session['renderer'];
+    const view = session.simulation.getView(0);
+    const keep = view.buildings.find((building) => (
+      building.ownerId === 0 && session.simulation.registry.getBuilding(building.typeId)?.role === 'keep'
+    ))!;
+    const center = renderer.projectRenderedEntity(keep);
+    const sprite = renderer['visuals'].get(keep.id)!.sprites[0];
+    const bounds = sprite.getBounds();
+    return {
+      center,
+      corner: { x: bounds.minX + 2, y: bounds.minY + 2 },
+    };
+  });
+  // The bottom of the visible keep body, near the ground center.
+  await page.mouse.click(viewport.x + points.center.x, viewport.y + points.center.y - 5);
+  await expect(page.locator('.selection-card').first()).toContainText('Keep');
+  // The middle of the visible body.
+  await page.mouse.click(viewport.x + points.center.x, viewport.y + points.center.y - 40);
+  await expect(page.locator('.selection-card').first()).toContainText('Keep');
+  // The transparent texture corner must not steal the click: nothing (or
+  // whatever is behind) is selected, but never the Keep through thin air.
+  await page.mouse.click(viewport.x + points.corner.x, viewport.y + points.corner.y);
+  await expect(page.locator('#selection-cards')).not.toContainText('Keep');
+});

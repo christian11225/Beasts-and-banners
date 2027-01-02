@@ -66,14 +66,23 @@ function mapRole(role: DataBuildingRole): BuildingRole {
   return ROLE_MAP[role];
 }
 
-function mapWeapon(weapon: WeaponDefinition): WeaponRules {
+function mapWeapon(weapon: WeaponDefinition, passage?: { wall: number; gate: number }): WeaponRules {
+  const damageVs = { ...weapon.bonusVs } as Partial<Record<ArmorClass, number>>;
+  // Regular (non-siege) weapons barely damage walls and gates: the central
+  // nonSiegeVsPassage multiplier folds into their effective wall/gate bonus
+  // (weapons without an explicit bonus count as 1). Siege-tagged units and
+  // buildings pass no passage multiplier and keep their full damage.
+  if (passage) {
+    if (weapon.canAttack.includes('wall')) damageVs.wall = (damageVs.wall ?? 1) * passage.wall;
+    if (weapon.canAttack.includes('gate')) damageVs.gate = (damageVs.gate ?? 1) * passage.gate;
+  }
   return {
     range: weapon.rangeTiles,
     minimumRange: weapon.minRangeTiles,
     damage: weapon.damage,
     attackTicks: weapon.cooldownTicks,
     targets: [...weapon.canAttack] as TargetType[],
-    damageVs: { ...weapon.bonusVs } as Partial<Record<ArmorClass, number>>,
+    damageVs,
     kind: ATTACK_KIND[weapon.damageType],
     setupTicks: weapon.setupTicks,
     canFireWhileMoving: weapon.canFireWhileMoving,
@@ -115,7 +124,9 @@ function mapUnit(definition: UnitDefinition): UnitRules {
     members: definition.memberCount,
     producer: mapRole(definition.producedBy),
     requiresRoles: definition.requiresRoles.map(mapRole),
-    weapon: definition.weapon ? mapWeapon(definition.weapon) : undefined,
+    weapon: definition.weapon
+      ? mapWeapon(definition.weapon, definition.tags.includes('siege') ? undefined : BALANCE.nonSiegeVsPassage)
+      : undefined,
     canHarvest: definition.isHarvester,
     cargoCapacity: definition.cargoCapacity,
   };

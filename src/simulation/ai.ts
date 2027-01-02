@@ -2,6 +2,8 @@ import { AI_BALANCE } from '../game-data/balance';
 import { issueCommand } from './commands';
 import { autoPlaceAiBuilding, hasActiveRole, productionBlockReason, validatePlacement } from './economy';
 import { distance, distanceSquared, tileIndex } from './geometry';
+import { createPathGrid } from './movement';
+import type { PathGrid } from './pathfinding';
 import { getArmyLimit, getFreeGoldCapacity } from './progression';
 import type { BuildingRole, RulesRegistry, UnitRole, UnitRules } from './rules';
 import { buildingCenter, entityPoint, getBuilding } from './state';
@@ -313,18 +315,174 @@ function tryAdvancedBuildings(state: GameState, registry: RulesRegistry, view: G
 }
 
 /**
- * Builds a straight defensive wall line with a gate in the middle, facing the
- * nearest explored enemy start. Own and allied units pass through the gate, so
- * the line never traps the AI's own army or gold carts. Every tile is
- * validated before any gold is spent; if no distance works the plan is
- * retried later. Hard builds longer lines than Easy.
+ * Defensive wall ring: the AI closes its whole home village with a rectangular
+ * ring of wall segments plus exactly one gate on the side facing the nearest
+ * enemy start. Own and allied units pass through the gate, so the ring never
+ * traps the AI's own army or gold carts. The ring is built one side per wall
+ * cooldown from the surplus above the reserve; destroyed segments are rebuilt.
+ *
+ * The ring center may shift a few tiles off the anchor and the radius grows to
+ * enclose every own non-passage building (forward Base Camps excluded), so
+ * terrain, gold veins and existing buildings cannot leave a walk-around gap.
+ * Candidates are evaluated in a deterministic order; a tile blocked only by a
+ * mobile unit postpones the build instead of skipping to a different ring.
  */
+
+const RING_SIDE_NORMALS: readonly Point[] = [
+  { x: 0, y: -1 },
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
+  { x: -1, y: 0 },
+];
+
+/** Perimeter tiles of an axis-aligned square ring, split into four sides. */
+function ringSides(center: Point, radius: number): Point[][] {
+  const { x: cx, y: cy } = center;
+  const r = radius;
+  const north: Point[] = [];
+  for (let x = cx - r; x <= cx + r; x += 1) north.push({ x, y: cy - r });
+  const east: Point[] = [];
+  for (let y = cy - r + 1; y <= cy + r; y += 1) east.push({ x: cx + r, y });
+  const south: Point[] = [];
+  for (let x = cx + r - 1; x >= cx - r; x -= 1) south.push({ x, y: cy + r });
+  const west: Point[] = [];
+  for (let y = cy + r - 1; y >= cy - r + 1; y -= 1) west.push({ x: cx - r, y });
+  return [north, east, south, west];
+}
+
+/** Side whose outward normal best faces the nearest enemy start. */
+function gateSideIndex(view: GameView, player: PlayerState, center: Point): number {
+  const toward = view.map.starts
+    .filter((start) => distance(start, player.start) > 1)
+    .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0]
+    ?? { x: view.map.width / 2, y: view.map.height / 2 };
+  const direction = { x: toward.x - center.x, y: toward.y - center.y };
+  let best = 0;
+  let bestDot = Number.NEGATIVE_INFINITY;
+  RING_SIDE_NORMALS.forEach((normal, index) => {
+    const dot = normal.x * direction.x + normal.y * direction.y;
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = index;
+    }
+  });
+  return best;
+}
+
+/** Middle tile of a side: the gate position. */
+function gateTileForSide(side: Point[], center: Point, radius: number, sideIndex: number): Point {
+  const normal = RING_SIDE_NORMALS[sideIndex];
+  const ideal = { x: center.x + normal.x * radius, y: center.y + normal.y * radius };
+  return side.reduce((best, tile) => (
+    distanceSquared(tile, ideal) < distanceSquared(best, ideal) ? tile : best
+  ), side[0]);
+}
+
+function tileKey(point: Point): string {
+  return `${point.x},${point.y}`;
+}
+
+/** Flood fill over passable tiles; returns the set of reached tile keys. */
+function reachableTiles(grid: PathGrid, start: Point, width: number, height: number): Set<string> {
+  const reached = new Set<string>([tileKey(start)]);
+  const stack: Point[] = [start];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const x = current.x + dx;
+      const y = current.y + dy;
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      const key = `${x},${y}`;
+      if (reached.has(key) || !grid.isPassable(x, y)) continue;
+      reached.add(key);
+      stack.push({ x, y });
+    }
+  }
+  return reached;
+}
+
+interface RingCandidate {
+  center: Point;
+  radius: number;
+}
+
+/**
+ * Ring candidates in evaluation order. Once own passages form a square
+ * bounding box the ring is established: only that derived ring is evaluated
+ * so the plan can never silently switch to a different ring shape (which
+ * would leave concentric fragments that trap the AI's own units). Before the
+ * ring is established, squares around the anchor at increasing shift distance
+ * are searched.
+ */
+function ringCandidates(state: GameState, registry: RulesRegistry, player: PlayerState): { candidates: RingCandidate[]; established: boolean } {
+  const passages = state.buildings.filter((building) => {
+    if (building.ownerId !== player.id) return false;
+    const role = registry.getBuilding(building.typeId)?.role;
+    return role === 'wall' || role === 'gate';
+  });
+  if (passages.length > 0) {
+    const minX = Math.min(...passages.map((building) => building.x));
+    const maxX = Math.max(...passages.map((building) => building.x));
+    const minY = Math.min(...passages.map((building) => building.y));
+    const maxY = Math.max(...passages.map((building) => building.y));
+    // Only a square bounding box describes an established ring; a single
+    // finished side is a line and falls through to the anchor search.
+    if (maxX > minX && maxX - minX === maxY - minY && (maxX - minX) % 2 === 0) {
+      return {
+        candidates: [{
+          center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 },
+          radius: (maxX - minX) / 2,
+        }],
+        established: true,
+      };
+    }
+  }
+  const candidates: RingCandidate[] = [];
+  const anchor = aiAnchorCenter(state, registry, player);
+  const anchorTile = { x: Math.round(anchor.x), y: Math.round(anchor.y) };
+  const baseRadius = AI_BALANCE.wallRadius[player.difficulty];
+  for (let shift = 0; shift <= AI_BALANCE.wallMaxShift; shift += 1) {
+    for (let dx = -shift; dx <= shift; dx += 1) {
+      for (let dy = -shift; dy <= shift; dy += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== shift) continue;
+        candidates.push({ center: { x: anchorTile.x + dx, y: anchorTile.y + dy }, radius: baseRadius });
+      }
+    }
+  }
+  return { candidates, established: false };
+}
+
+/**
+ * Radius needed to enclose every own non-passage building (forward Base Camps
+ * excluded, unless one of them is the anchor after the Keep has fallen). Once
+ * the ring is established the radius is fixed: autoPlaceAiBuilding keeps new
+ * standard buildings inside the established ring, so the plan stays stable.
+ */
+function requiredRingRadius(state: GameState, registry: RulesRegistry, player: PlayerState, candidate: RingCandidate, established: boolean): number {
+  if (established) return candidate.radius;
+  let radius = candidate.radius;
+  const anchor = ownBuildings(state, player.id, 'keep', registry)[0]
+    ?? ownBuildings(state, player.id, 'outpost', registry)[0];
+  for (const building of state.buildings) {
+    if (building.ownerId !== player.id) continue;
+    const role = registry.getBuilding(building.typeId)?.role;
+    if (role === 'wall' || role === 'gate') continue;
+    if (role === 'outpost' && building.id !== anchor?.id) continue;
+    const farX = Math.max(
+      Math.abs(building.x - candidate.center.x),
+      Math.abs(building.x + building.width - 1 - candidate.center.x),
+    );
+    const farY = Math.max(
+      Math.abs(building.y - candidate.center.y),
+      Math.abs(building.y + building.height - 1 - candidate.center.y),
+    );
+    radius = Math.max(radius, Math.max(farX, farY) + 1);
+  }
+  return radius;
+}
+
 function tryWalls(state: GameState, registry: RulesRegistry, view: GameView, player: PlayerState): void {
   if (state.tick < player.ai.nextWallTick) return;
-  const segments = AI_BALANCE.wallSegments[player.difficulty];
-  const existing = activeRoleBuildings(state, registry, player.id, 'wall').length
-    + activeRoleBuildings(state, registry, player.id, 'gate').length;
-  if (existing >= segments) return;
   // Walls are a mid-game defensive investment: only once a real defense force
   // exists, never at the expense of the opening economy or the advanced tech.
   const armySize = militaryUnits(state, registry, player.id).length;
@@ -335,49 +493,163 @@ function tryWalls(state: GameState, registry: RulesRegistry, view: GameView, pla
   const wall = registry.buildingsForFaction(player.faction).find((building) => building.role === 'wall');
   const gate = registry.buildingsForFaction(player.faction).find((building) => building.role === 'gate');
   if (!wall || !gate) return;
-  const totalCost = wall.cost * (segments - 1) + gate.cost;
-  if (player.gold < totalCost + reserveGold(state, registry, player)) {
-    player.ai.nextWallTick = state.tick + 200;
-    return;
-  }
-  const center = aiAnchorCenter(state, registry, player);
-  const toward = view.map.starts
-    .filter((start) => distance(start, player.start) > 1)
-    .sort((a, b) => distanceSquared(center, a) - distanceSquared(center, b))[0]
-    ?? { x: view.map.width / 2, y: view.map.height / 2 };
-  const length = Math.max(0.001, distance(center, toward));
-  const direction = { x: (toward.x - center.x) / length, y: (toward.y - center.y) / length };
-  const perpendicular = { x: -direction.y, y: direction.x };
-  const gateIndex = Math.floor(segments / 2);
+  const ownPassages = new Set(
+    state.buildings
+      .filter((building) => {
+        if (building.ownerId !== player.id) return false;
+        const role = registry.getBuilding(building.typeId)?.role;
+        return role === 'wall' || role === 'gate';
+      })
+      .map((building) => tileKey(building)),
+  );
+  const reserve = reserveGold(state, registry, player);
+  const { candidates, established } = ringCandidates(state, registry, player);
 
-  for (const distanceFromHome of [4, 5, 6, 7]) {
-    const points: Point[] = [];
-    for (let index = 0; index < segments; index += 1) {
-      const offset = index - (segments - 1) / 2;
-      points.push({
-        x: Math.round(center.x + direction.x * distanceFromHome + perpendicular.x * offset),
-        y: Math.round(center.y + direction.y * distanceFromHome + perpendicular.y * offset),
-      });
+  for (const candidate of candidates) {
+    const radius = requiredRingRadius(state, registry, player, candidate, established);
+    if (radius > AI_BALANCE.wallMaxRadius) continue;
+    const sides = ringSides(candidate.center, radius);
+    const preferredGateSide = gateSideIndex(view, player, candidate.center);
+    const preferredGateTile = gateTileForSide(sides[preferredGateSide], candidate.center, radius, preferredGateSide);
+    const statuses = new Map<string, 'own' | 'valid' | 'unit'>();
+    let invalid = false;
+    let unitBlocked = false;
+    for (const side of sides) {
+      for (const tile of side) {
+        const key = tileKey(tile);
+        if (ownPassages.has(key)) {
+          statuses.set(key, 'own');
+          continue;
+        }
+        const rules = tile.x === preferredGateTile.x && tile.y === preferredGateTile.y ? gate : wall;
+        const reason = validatePlacement(state, registry, player.id, rules, tile);
+        if (!reason) {
+          statuses.set(key, 'valid');
+        } else if (reason === 'A mobile unit is occupying the placement tile.') {
+          statuses.set(key, 'unit');
+          unitBlocked = true;
+        } else {
+          invalid = true;
+          break;
+        }
+      }
+      if (invalid) break;
     }
-    if (new Set(points.map((point) => `${point.x},${point.y}`)).size !== points.length) continue;
-    const valid = points.every((point, index) => (
-      !validatePlacement(state, registry, player.id, index === gateIndex ? gate : wall, point)
+    if (invalid) continue;
+    // A unit standing on the ring tile is transient: retry soon on the same
+    // candidate instead of silently switching to a different ring shape.
+    if (unitBlocked) {
+      player.ai.nextWallTick = state.tick + 100;
+      return;
+    }
+    const hasUnbuilt = sides.some((side) => side.some((tile) => statuses.get(tileKey(tile)) !== 'own'));
+    if (!hasUnbuilt) {
+      // The ring is complete; re-check after the cooldown so destroyed
+      // segments are rebuilt.
+      player.ai.nextWallTick = state.tick + AI_BALANCE.wallCooldownTicks[player.difficulty];
+      return;
+    }
+
+    // Gate choice with a connectivity guarantee: once the ring closes, every
+    // own unit (army and gold carts) must still be able to reach the gate.
+    // A flood fill over the planned grid (all unbuilt ring tiles blocked
+    // except the gate candidate) verifies this, so buildings inside the base
+    // can never seal a pocket of units away from the only exit.
+    const baseGrid = createPathGrid(state, registry, player.id);
+    const plannedBlocked = new Set<string>();
+    for (const side of sides) {
+      for (const tile of side) {
+        const key = tileKey(tile);
+        if (!ownPassages.has(key)) plannedBlocked.add(key);
+      }
+    }
+    const ownGates = state.buildings.filter((building) => (
+      building.ownerId === player.id && registry.getBuilding(building.typeId)?.role === 'gate'
     ));
-    if (!valid) continue;
-    const left = points.slice(0, gateIndex);
-    const right = points.slice(gateIndex + 1);
-    let built = false;
-    if (left.length > 0) built = issueCommand(state, registry, {
-      type: 'constructPassage', playerId: player.id, buildingTypeId: wall.id, points: left,
-    }).ok || built;
-    built = issueCommand(state, registry, {
-      type: 'constructPassage', playerId: player.id, buildingTypeId: gate.id, points: [points[gateIndex]],
-    }).ok || built;
-    if (right.length > 0) built = issueCommand(state, registry, {
-      type: 'constructPassage', playerId: player.id, buildingTypeId: wall.id, points: right,
-    }).ok || built;
-    player.ai.nextWallTick = state.tick + (built ? AI_BALANCE.wallCooldownTicks[player.difficulty] : 300);
-    return;
+    const gateOptions: Array<{ tile: Point; sideIndex: number }> = [];
+    if (ownGates.length > 0) {
+      const existing = ownGates[0];
+      const tile = { x: existing.x, y: existing.y };
+      const sideIndex = sides.findIndex((side) => side.some((candidate2) => candidate2.x === tile.x && candidate2.y === tile.y));
+      gateOptions.push({ tile, sideIndex: sideIndex >= 0 ? sideIndex : preferredGateSide });
+    } else {
+      const sideOrder = [0, 1, 2, 3].map((offset) => (preferredGateSide + offset) % 4);
+      for (const sideIndex of sideOrder) {
+        const normal = RING_SIDE_NORMALS[sideIndex];
+        const ideal = {
+          x: candidate.center.x + normal.x * radius,
+          y: candidate.center.y + normal.y * radius,
+        };
+        const ordered = [...sides[sideIndex]].sort((a, b) => distanceSquared(a, ideal) - distanceSquared(b, ideal));
+        for (const tile of ordered) {
+          if (ownPassages.has(tileKey(tile))) continue;
+          gateOptions.push({ tile, sideIndex });
+        }
+      }
+    }
+    let chosenGate: { tile: Point; sideIndex: number } | undefined;
+    for (const option of gateOptions) {
+      const blocked = new Set(plannedBlocked);
+      blocked.delete(tileKey(option.tile));
+      const grid: PathGrid = {
+        ...baseGrid,
+        isPassable: (x, y) => baseGrid.isPassable(x, y) && !blocked.has(`${x},${y}`),
+      };
+      const reached = reachableTiles(grid, option.tile, state.map.width, state.map.height);
+      const allReachable = state.units.every((unit) => (
+        unit.ownerId !== player.id || reached.has(`${Math.round(unit.x)},${Math.round(unit.y)}`)
+      ));
+      if (allReachable) {
+        chosenGate = option;
+        break;
+      }
+    }
+    if (!chosenGate) continue;
+    const gateTile = chosenGate.tile;
+    const gateSide = chosenGate.sideIndex;
+
+    // Build the first side (gate side first, then clockwise) that still has
+    // unbuilt tiles; contiguous runs go out as one straight wall command.
+    const sideOrder = [0, 1, 2, 3].map((offset) => (gateSide + offset) % 4);
+    for (const sideIndex of sideOrder) {
+      const side = sides[sideIndex];
+      if (side.every((tile) => statuses.get(tileKey(tile)) === 'own')) continue;
+      let built = false;
+      // The gate goes first on its side so own units can always leave through
+      // it, even while the rest of the ring is still under construction.
+      if (ownGates.length === 0 && sideIndex === gateSide && statuses.get(tileKey(gateTile)) !== 'own'
+        && player.gold >= gate.cost + reserve) {
+        const result = issueCommand(state, registry, {
+          type: 'constructPassage', playerId: player.id, buildingTypeId: gate.id, points: [gateTile],
+        });
+        built = result.ok || built;
+      }
+      let run: Point[] = [];
+      const flush = (): boolean => {
+        if (run.length === 0) return true;
+        const points = run;
+        run = [];
+        if (player.gold < wall.cost * points.length + reserve) return false;
+        const result = issueCommand(state, registry, {
+          type: 'constructPassage', playerId: player.id, buildingTypeId: wall.id, points,
+        });
+        built = result.ok || built;
+        return result.ok;
+      };
+      let affordable = true;
+      for (const tile of side) {
+        if (!affordable) break;
+        const key = tileKey(tile);
+        if (statuses.get(key) === 'own' || (tile.x === gateTile.x && tile.y === gateTile.y)) {
+          affordable = flush();
+          continue;
+        }
+        run.push(tile);
+      }
+      if (affordable) flush();
+      player.ai.nextWallTick = state.tick + (built ? AI_BALANCE.wallCooldownTicks[player.difficulty] : 200);
+      return;
+    }
   }
   player.ai.nextWallTick = state.tick + 300;
 }

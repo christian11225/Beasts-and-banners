@@ -188,9 +188,9 @@ function buildEmberCrossing(): MapDefinition {
   const startPoints = [...westStarts, ...mirrorPointsX(westStarts, width)];
 
   const westVeins: VeinSeed[] = [
-    { x: 14, y: 32, amount: 2400, contested: false },
-    { x: 24, y: 19, amount: 1500, contested: true },
-    { x: 24, y: 44, amount: 1500, contested: true },
+    { x: 14, y: 32, amount: 3600, contested: false },
+    { x: 24, y: 19, amount: 2250, contested: true },
+    { x: 24, y: 44, amount: 2250, contested: true },
   ];
   const veinSeeds = [...westVeins, ...mirrorVeinsX(westVeins, width)];
 
@@ -246,8 +246,8 @@ function buildHollowwoodBasin(): MapDefinition {
   const startPoints = [...withMirrorX, ...mirrorPointsY(withMirrorX, height)];
 
   const quadrantVeins: VeinSeed[] = [
-    { x: 20, y: 20, amount: 2400, contested: false },
-    { x: 40, y: 40, amount: 1800, contested: true },
+    { x: 20, y: 20, amount: 3600, contested: false },
+    { x: 40, y: 40, amount: 2700, contested: true },
   ];
   const withMirrorXVeins = [...quadrantVeins, ...mirrorVeinsX(quadrantVeins, width)];
   const veinSeeds = [...withMirrorXVeins, ...mirrorVeinsY(withMirrorXVeins, height)];
@@ -308,10 +308,10 @@ function buildTheBrokenMarch(): MapDefinition {
   const startPoints = [...withMirrorX, ...mirrorPointsY(withMirrorX, height)];
 
   const quadrantVeins: VeinSeed[] = [
-    { x: 22, y: 22, amount: 2400, contested: false },
-    { x: 14, y: 46, amount: 2400, contested: false },
-    { x: 36, y: 36, amount: 1600, contested: true },
-    { x: 28, y: 60, amount: 1600, contested: true },
+    { x: 22, y: 22, amount: 3600, contested: false },
+    { x: 14, y: 46, amount: 3600, contested: false },
+    { x: 36, y: 36, amount: 2400, contested: true },
+    { x: 28, y: 60, amount: 2400, contested: true },
   ];
   const withMirrorXVeins = [...quadrantVeins, ...mirrorVeinsX(quadrantVeins, width)];
   const veinSeeds = [...withMirrorXVeins, ...mirrorVeinsY(withMirrorXVeins, height)];

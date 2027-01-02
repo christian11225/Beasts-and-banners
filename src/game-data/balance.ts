@@ -52,7 +52,7 @@ export const BALANCE = {
   /** Gold Cart economy. Identical for all three faction cart variants. */
   goldCart: {
     /** Price of a replacement cart (the first cart comes with a Gold Yard). */
-    replacementPrice: 100,
+    replacementPrice: 200,
     /** Free carts included when a Gold Yard completes. */
     includedWithGoldYard: 1,
     /** Gold carried per trip. Smaller loads make expansion and raiding matter. */
@@ -89,6 +89,14 @@ export const BALANCE = {
     ranged: { unarmored: 1.15, light: 1, heavy: 0.7, structure: 0.4 },
     siege: { unarmored: 1, light: 1, heavy: 1, structure: 1.5 },
   },
+
+  /**
+   * Extra multiplier applied to a weapon's wall/gate bonus when the attacker
+   * is NOT a siege unit (no 'siege' tag). Regular companies barely scratch
+   * fortifications; only siege engines demolish them quickly. The adapter
+   * folds this into the mapped weapon's damageVs entries.
+   */
+  nonSiegeVsPassage: { wall: 0.15, gate: 0.35 },
 } as const;
 
 /**
@@ -110,8 +118,11 @@ export const AI_BALANCE = {
     raidRangeTiles: 14,
     defenseLeashTiles: 8,
   },
-  /** Defensive wall line in front of the home anchor, including one gate. */
-  wallSegments: { easy: 5, normal: 7, hard: 9 },
+  /** Defensive wall ring around the home anchor: base radius per difficulty. */
+  wallRadius: { easy: 4, normal: 5, hard: 6 },
+  /** Upper bounds for the ring search so a walled village stays affordable. */
+  wallMaxRadius: 8,
+  wallMaxShift: 4,
   wallCooldownTicks: { easy: 1200, normal: 900, hard: 700 },
 } as const;
 

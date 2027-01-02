@@ -172,6 +172,13 @@ function nearestTarget(
         if (target.id === source.id || !areEnemies(state, source.ownerId, target.ownerId)) continue;
         if (isSuppressed(target.id)) continue;
         if (sourceOwner.eliminated || state.players[target.ownerId]?.eliminated && target.kind === 'unit') continue;
+        // Automatic acquisition never targets walls or gates: companies only
+        // engage buildings and enemy units on their own. Breaking a
+        // fortification always requires an explicit attack order (siege).
+        if (target.kind === 'building') {
+          const role = registry.getBuilding(target.typeId)?.role;
+          if (role === 'wall' || role === 'gate') continue;
+        }
         if (!weaponCanTarget(state, registry, weapon, target)) continue;
         if (!canSeeEntity(state, source.ownerId, target)) continue;
         const targetDistance = distanceToEntity(sourcePoint, target);

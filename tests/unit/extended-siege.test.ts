@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { BALANCE, getDamageTypeMultiplier } from '../../src/game-data/balance';
 import { BUILDINGS } from '../../src/game-data/buildings';
 import { getUnitDefinition } from '../../src/game-data/units';
 import { createPathGrid } from '../../src/simulation/movement';
@@ -197,5 +198,70 @@ describe('extended siege: route replanning after a gate is destroyed', () => {
       positions.push({ x: scout.x, y: scout.y });
     }
     expect(positions.some((point) => point.x > 10 && Math.abs(point.y - 12) < 1.5)).toBe(true);
+  });
+});
+
+describe('extended siege: regular companies ignore walls unless explicitly ordered', () => {
+  it('never auto-acquires a wall or gate, but keeps explicit attack orders on them', () => {
+    const sim = duelSimulation('humans', 'orcs');
+    sim.state.units = [];
+    // A wall segment directly in front of the company, with the enemy Keep
+    // further behind it: the wall is the closest hostile structure.
+    const wall = createBuilding(sim.state, sim.registry, 1, 'timber-wall', { x: 11, y: 12 });
+    const gate = createBuilding(sim.state, sim.registry, 1, 'skull-gate', { x: 11, y: 13 });
+    const keep = createBuilding(sim.state, sim.registry, 1, 'warhold', { x: 14, y: 11 });
+    const company = spawnUnit(sim.state, sim.registry, 0, 'shieldguard', { x: 9, y: 12 });
+    recomputeVisibility(sim.state, sim.registry, true);
+
+    // Idle acquisition must skip the adjacent wall and gate entirely.
+    runTicks(sim, 5);
+    expect(company.targetId).not.toBe(wall.id);
+    expect(company.targetId).not.toBe(gate.id);
+
+    // Attack Move past the wall also ignores it; the company engages the Keep.
+    sim.issue({ type: 'attackMove', playerId: 0, unitIds: [company.id], point: { x: 16, y: 12 } });
+    runTicks(sim, 5);
+    expect(company.targetId).not.toBe(wall.id);
+    expect(company.targetId).not.toBe(gate.id);
+
+    // An explicit attack order on the wall is still honored.
+    const order = sim.issue({ type: 'attack', playerId: 0, unitIds: [company.id], targetId: wall.id });
+    expect(order.ok).toBe(true);
+    runTicks(sim, 1);
+    expect(company.targetId).toBe(wall.id);
+    expect(wall.health).toBeLessThan(BUILDINGS['timber-wall'].health);
+    expect(keep.health).toBe(BUILDINGS['warhold'].health);
+  });
+
+  it('scales non-siege wall damage down centrally while siege damage is unchanged', () => {
+    const sim = duelSimulation('humans', 'orcs');
+    sim.state.units = [];
+    const wall = createBuilding(sim.state, sim.registry, 1, 'timber-wall', { x: 11, y: 12 });
+    const company = spawnUnit(sim.state, sim.registry, 0, 'shieldguard', { x: 9, y: 12 });
+    recomputeVisibility(sim.state, sim.registry, true);
+    sim.issue({ type: 'attack', playerId: 0, unitIds: [company.id], targetId: wall.id });
+    runTicks(sim, 1);
+
+    // Shieldguard: melee 12 x wall bonus (none -> 1) x nonSiegeVsPassage.wall
+    // x melee-vs-structure matrix entry.
+    const weapon = getUnitDefinition('shieldguard').weapon!;
+    const expected = weapon.damage
+      * (weapon.bonusVs.wall ?? 1)
+      * BALANCE.nonSiegeVsPassage.wall
+      * getDamageTypeMultiplier(weapon.damageType, 'structure');
+    const dealt = BUILDINGS['timber-wall'].health - wall.health;
+    expect(dealt).toBeCloseTo(expected, 10);
+    // Regular companies barely scratch a 400 HP wall: many minutes per segment.
+    expect(dealt).toBeLessThan(1.5);
+
+    // Siege units keep their full data-derived damage (no passage scaling).
+    const ramWall = createBuilding(sim.state, sim.registry, 1, 'timber-wall', { x: 11, y: 14 });
+    const ram = spawnUnit(sim.state, sim.registry, 0, 'siege-ram', { x: 9, y: 14 });
+    recomputeVisibility(sim.state, sim.registry, true);
+    sim.issue({ type: 'attack', playerId: 0, unitIds: [ram.id], targetId: ramWall.id });
+    runTicks(sim, 1);
+    const ramDealt = BUILDINGS['timber-wall'].health - ramWall.health;
+    expect(ramDealt).toBeCloseTo(expectedBuildingHitDamage('siege-ram', 'timber-wall'), 10);
+    expect(ramDealt).toBeGreaterThan(dealt * 50);
   });
 });

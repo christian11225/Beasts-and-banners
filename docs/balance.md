@@ -22,7 +22,7 @@ combined volley, not per visible member.
 | Cancel refund | 100% not started / 75% in progress | Applies to build and production orders; see the conserved pending-refund rule below. |
 | Repair cost | 0.25 gold per HP | Identical for all factions; faction bonuses change speed only. |
 | Repair speed | 4 HP/tick base | Humans: 5 HP/tick on towers and gates (see factions). |
-| Gold Cart price | 100 gold | Replacement cart; the first cart is included with a Gold Yard. |
+| Gold Cart price | 200 gold | Replacement cart; the first cart is included with a Gold Yard. |
 | Gold Cart cargo | 75 gold/trip | 100 ticks harvesting + 40 ticks unloading per trip. |
 | Liquid gold capacity | 1,500 | Spendable gold held directly by the player. |
 | Storage capacity | +1,500 per active storage building | Treasury / Spoils Hoard / Gold Vault; finite, raidable registered reserve. |
@@ -79,7 +79,7 @@ capped army can still contain cavalry, beasts and siege.
 | First attack window | 1,800 ticks / 90 s | 450 ticks / 22.5 s | 300 ticks / 15 s |
 | Attack interval | 1,800 ticks / 90 s | 600 ticks / 30 s | 480 ticks / 24 s |
 | Attack threshold / group size | 2 / 1 | 3 / 6 | 3 / 7 |
-| Defensive wall line (incl. gate) | 5 segments | 7 segments | 9 segments |
+| Defensive wall ring radius (incl. gate) | 4 tiles | 5 tiles | 6 tiles |
 | Wall line cooldown | 1,200 ticks / 60 s | 900 ticks / 45 s | 700 ticks / 35 s |
 | Defense leash (Easy) | 8 tiles | — | — |
 
@@ -91,9 +91,16 @@ Consequently, Easy can remain passive against a distant idle player; this
 defensive bias is intentional but remains a playtest-tuning point. Normal and
 Hard retain a home reserve instead of sending every company.
 
-Every difficulty builds a straight defensive wall line with a gate in the middle,
-facing the nearest explored enemy start, in front of its home anchor (Keep, or a
-Base Camp when the Keep has fallen). Walls are only planned once the AI has an
+Every difficulty closes its whole home village with a rectangular wall ring
+around its home anchor (Keep, or a Base Camp when the Keep has fallen) plus
+exactly one gate on the side facing the nearest explored enemy start. The ring
+radius grows to enclose every own non-passage building (forward Base Camps
+excluded) and may shift a few tiles to clear terrain, veins and buildings. One
+side is built per cooldown from the surplus above the reserve, the gate goes
+first, and destroyed segments are rebuilt. A flood-fill connectivity check
+rejects any ring/gate plan that would seal own units or gold carts away from
+the gate, and new standard buildings are always placed inside the established
+ring with gate approaches kept clear. Walls are only planned once the AI has an
 active Barracks and at least `attack threshold + 2` military companies, and unit
 production gets gold priority, so walls never delay the opening economy or the
 advanced tech tree. Own and allied units pass through the gate.
@@ -118,6 +125,14 @@ multipliers and defender `incomingDamageMultipliers` apply on top of this matrix
 Design intent: melee is strong against structures only via numbers, piercing is the
 anti-armor tool, ranged fire is weak against heavy armor and structures, and siege is
 the dedicated structure-breaker.
+
+Fortifications follow one extra central rule (`nonSiegeVsPassage`): weapons on units
+without the `siege` tag have their effective wall/gate bonus multiplied by **0.15
+(walls) / 0.35 (gates)**, so regular companies barely scratch fortifications while
+siege-tagged units (rams, trebuchet, golem, ballista) keep their full data-derived
+damage. Automatic target acquisition never selects walls or gates at all: companies
+only engage buildings and enemy units on their own, and breaking a fortification
+always requires an explicit attack order.
 
 ## Factions (`factions.ts`)
 
@@ -145,7 +160,7 @@ siege engines, war beasts and Gold Carts are single entities.
 | Siege Ram | Siege ram | Heavy | 210 | 15 s | 600 | 1.3 | 6 | 1 | 60 (siege) | 30.0 | 1.5 | Siege Workshop |
 | Field Trebuchet | Siege artillery | Light | 320 | 21 s | 380 | 1.0 | 8 | 1 | 90 (siege) | 20.0 | 12 (min 4) | Siege Workshop |
 | Firepot Company | Splash ranged company | Light | 170 | 13 s | 650 | 1.5 | 7 | 1 | 22 (ranged) | 9.8 | 4.5 | Barracks |
-| Gold Cart | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Yard |
+| Gold Cart | Gold harvester | Unarmored | 200 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Yard |
 
 ### The Ashvein Clans (orcs)
 
@@ -161,7 +176,7 @@ Training times include the 15% orc bonus where it applies.
 | Stone Golem | Living siege beast | Heavy | 330 | 30 s | 2200 | 1.0 | 6 | 2 | 45 (siege) | 18.0 | 1.5 | Runeforge |
 | Ironjaw Ram | Siege ram | Heavy | 230 | 17 s | 750 | 1.4 | 6 | 1 | 80 (siege) | 44.4 | 1.5 | Scrapworks |
 | Marrow Ogre | Heavy melee beast | Heavy | 240 | 18 s | 1500 | 1.4 | 6 | 2 | 32 (melee) | 20.0 | 1.6 | Runeforge |
-| Spoils Cart | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Spoils Yard |
+| Spoils Cart | Gold harvester | Unarmored | 200 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Spoils Yard |
 
 ### The Thornveil Enclave (elves)
 
@@ -175,7 +190,7 @@ Training times include the 15% orc bonus where it applies.
 | War Elephant | War beast platform | Heavy | 350 | 32 s | 2600 | 1.5 | 7 | 2 | 30 (ranged) | 15.0 | 5 | Beast Grove |
 | Thorn Ballista | Siege artillery | Light | 260 | 19 s | 420 | 1.1 | 8 | 1 | 70 (piercing) | 17.5 | 9 | Thornwright Lodge |
 | Briar Colossus | Heavy guardian beast | Heavy | 310 | 24 s | 2000 | 0.9 | 7 | 2 | 38 (melee) | 16.9 | 1.8 | Beast Grove |
-| Gold Wain | Gold harvester | Unarmored | 100 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Exchange |
+| Gold Wain | Gold harvester | Unarmored | 200 | 6 s | 300 | 2.6 | 6 | 0 | — | — | — | Gold Exchange |
 
 Glade Scout sight shows the elven ×1.2 bonus (base 12). The three Gold Cart variants
 have identical economy stats; only the name differs.
@@ -282,9 +297,9 @@ quadrant is written and mirrored). Gold veins are finite.
 
 | Map | Size | Slots | Symmetry | Total gold | Base vein per start | Contested veins (total) |
 |---|---|---|---|---|---|---|
-| Ember Crossing | Small, 96×96 | 2 | Vertical mirror | 10,800 | 2,400 | 4 × 1,500 (both bridgeheads) |
-| Hollowwood Basin | Medium, 128×128 | 4 | Vertical + horizontal mirror | 16,800 | 2,400 | 4 × 1,800 (center, around the pond) |
-| The Broken March | Large, 160×160 | 8 | Vertical + horizontal mirror | 32,000 | 2,400 | 8 × 1,600 (wall passes and corridor) |
+| Ember Crossing | Small, 96×96 | 2 | Vertical mirror | 16,200 | 3,600 | 4 × 2,250 (both bridgeheads) |
+| Hollowwood Basin | Medium, 128×128 | 4 | Vertical + horizontal mirror | 25,200 | 3,600 | 4 × 2,700 (center, around the pond) |
+| The Broken March | Large, 160×160 | 8 | Vertical + horizontal mirror | 48,000 | 3,600 | 8 × 2,400 (wall passes and corridor) |
 
 Terrain: grass (walkable, buildable), forest and rock (block movement and sight),
 water (blocks movement, not sight), bridge (walkable, not buildable).

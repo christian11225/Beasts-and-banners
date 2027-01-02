@@ -639,11 +639,62 @@ export function autoPlaceAiBuilding(state: GameState, registry: RulesRegistry, p
   const center = preferred ?? (anchor ? buildingCenter(anchor) : player.start);
   const centerX = Math.floor(center.x);
   const centerY = Math.floor(center.y);
+
+  // Wall-ring discipline: once the AI owns wall or gate segments, standard
+  // buildings must stay strictly inside the established ring and may never
+  // block a gate approach. Otherwise new buildings would land on the planned
+  // ring tiles or seal the gate, the ring plan would shift, and concentric
+  // fragments could trap the AI's own army and gold carts. Forward Base Camps
+  // (outposts) stay unrestricted: they are expansion tools by design.
+  const passages = state.buildings.filter((building) => {
+    if (building.ownerId !== playerId) return false;
+    const role = registry.getBuilding(building.typeId)?.role;
+    return role === 'wall' || role === 'gate';
+  });
+  const gates = passages.filter((building) => registry.getBuilding(building.typeId)?.role === 'gate');
+  const anchorCenter = anchor ? buildingCenter(anchor) : player.start;
+  let ringCenter: Point | undefined;
+  let ringRadius = 0;
+  let maxChebyshev = Number.POSITIVE_INFINITY;
+  if (passages.length > 0 && rules.role !== 'outpost') {
+    const minX = Math.min(...passages.map((building) => building.x));
+    const maxX = Math.max(...passages.map((building) => building.x));
+    const minY = Math.min(...passages.map((building) => building.y));
+    const maxY = Math.max(...passages.map((building) => building.y));
+    if (maxX > minX && maxX - minX === maxY - minY && (maxX - minX) % 2 === 0) {
+      ringCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+      ringRadius = (maxX - minX) / 2;
+    } else {
+      maxChebyshev = Math.min(...passages.map((building) => Math.max(
+        Math.abs(building.x - anchorCenter.x),
+        Math.abs(building.y - anchorCenter.y),
+      ))) - 1;
+    }
+  }
+  const placementRestricted = (point: Point): boolean => {
+    if (passages.length === 0 || rules.role === 'outpost') return false;
+    for (let ty = point.y; ty < point.y + rules.height; ty += 1) {
+      for (let tx = point.x; tx < point.x + rules.width; tx += 1) {
+        // Gate approach tiles stay clear so own units can always path out.
+        for (const gate of gates) {
+          if (Math.max(Math.abs(tx - gate.x), Math.abs(ty - gate.y)) <= 1) return true;
+        }
+        if (ringCenter) {
+          if (Math.max(Math.abs(tx - ringCenter.x), Math.abs(ty - ringCenter.y)) >= ringRadius) return true;
+        } else if (Math.max(Math.abs(tx - anchorCenter.x), Math.abs(ty - anchorCenter.y)) > maxChebyshev) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   for (let radius = 0; radius <= 10; radius += 1) {
     for (let y = centerY - radius; y <= centerY + radius; y += 1) {
       for (let x = centerX - radius; x <= centerX + radius; x += 1) {
         if (Math.max(Math.abs(x - centerX), Math.abs(y - centerY)) !== radius) continue;
         const point = { x: x - Math.floor(rules.width / 2), y: y - Math.floor(rules.height / 2) };
+        if (placementRestricted(point)) continue;
         if (!validatePlacement(state, registry, playerId, rules, point)) return placeBuilding(state, registry, playerId, order.id, point);
       }
     }

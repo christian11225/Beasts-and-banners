@@ -2,8 +2,8 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import type { RulesRegistry } from '../simulation/rules';
 import { clampPoint, lerp } from '../simulation/geometry';
-import type { Entity, GameEvent, GameView, Point } from '../simulation/types';
-import { buildingTexture, emblemTexture, selectionTexture, unitTexture } from './textures';
+import type { BuildingEntity, Entity, GameEvent, GameView, Point } from '../simulation/types';
+import { buildingTexture, emblemTexture, selectionTexture, textureAlphaAt, unitTexture, wallPalette } from './textures';
 
 const TILE_WIDTH = 64;
 const TILE_HEIGHT = 32;
@@ -21,6 +21,10 @@ interface EntityVisual {
   healthSignature: string;
   typeId: string;
   ownerId: number;
+  /** Procedural wall/gate connectors; undefined for ordinary buildings. */
+  wallGraphics?: Graphics;
+  wallSignature: string;
+  wallTick: number;
 }
 
 interface ChunkVisual {
@@ -248,17 +252,27 @@ export class GameRenderer {
     const entities = [...view.units, ...view.buildings].sort((a, b) => depth(b) - depth(a) || b.id - a.id);
     for (const entity of entities) {
       const visual = this.visuals.get(entity.id);
-      if (visual?.container.visible && visual.sprites.length > 0) {
-        // Hit the actual rendered sprite bounds, including tall anchors,
-        // formation offsets, interpolation, camera zoom and screen shake.
+      if (visual?.container.visible) {
         for (const sprite of [...visual.sprites].reverse()) {
           if (!sprite.visible) continue;
           const spriteBounds = sprite.getBounds();
           const padding = 4;
-          if (local.x >= spriteBounds.minX - padding && local.x <= spriteBounds.maxX + padding
-            && local.y >= spriteBounds.minY - padding && local.y <= spriteBounds.maxY + padding) return entity;
+          if (local.x < spriteBounds.minX - padding || local.x > spriteBounds.maxX + padding
+            || local.y < spriteBounds.minY - padding || local.y > spriteBounds.maxY + padding) continue;
+          // Buildings hit-test the actually drawn pixels: the whole visible
+          // sprite stays clickable, while transparent texture padding no
+          // longer steals clicks from entities standing behind it. Units keep
+          // the forgiving rectangle hit box.
+          if (entity.kind === 'building' && !this.spritePixelHit(sprite, spriteBounds, local)) continue;
+          return entity;
         }
-        continue;
+        if (visual.wallGraphics) {
+          const wallBounds = visual.wallGraphics.getBounds();
+          const padding = 4;
+          if (local.x >= wallBounds.minX - padding && local.x <= wallBounds.maxX + padding
+            && local.y >= wallBounds.minY - padding && local.y <= wallBounds.maxY + padding) return entity;
+        }
+        if (visual.sprites.length > 0 || visual.wallGraphics) continue;
       }
       // Deterministic fallback before the first render or for a culled visual.
       const projected = this.projectRenderedEntity(entity);
@@ -269,6 +283,30 @@ export class GameRenderer {
       if (distance <= threshold) return entity;
     }
     return undefined;
+  }
+
+  /**
+   * Pixel-accurate hit test for a building sprite. Maps the screen point into
+   * texture space through the sprite's screen-space bounds (building sprites are
+   * never rotated, so this mapping is exact) and samples the procedural
+   * texture's alpha mask with a 3x3 neighborhood for slight forgiveness.
+   */
+  private spritePixelHit(
+    sprite: Sprite,
+    spriteBounds: { minX: number; maxX: number; minY: number; maxY: number },
+    local: Point,
+  ): boolean {
+    const width = spriteBounds.maxX - spriteBounds.minX;
+    const height = spriteBounds.maxY - spriteBounds.minY;
+    if (width <= 0 || height <= 0) return true;
+    const tx = (local.x - spriteBounds.minX) / width * sprite.texture.width;
+    const ty = (local.y - spriteBounds.minY) / height * sprite.texture.height;
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (textureAlphaAt(sprite.texture, tx + dx, ty + dy) > 8) return true;
+      }
+    }
+    return false;
   }
 
   centerOn(point: Point): void {
@@ -496,6 +534,7 @@ export class GameRenderer {
     marker.anchor.set(0.5);
     const sprites: Sprite[] = [];
     const members: Sprite[] = [];
+    let wallGraphics: Graphics | undefined;
 
     if (entity.kind === 'unit') {
       const rules = this.registry.getUnit(entity.typeId);
@@ -532,22 +571,43 @@ export class GameRenderer {
     } else {
       const rules = this.registry.getBuilding(entity.typeId);
       if (!rules) return undefined;
-      const sprite = new Sprite(buildingTexture(rules, owner));
-      sprite.anchor.set(0.5, 0.82);
-      const scale = Math.max(entity.width, entity.height) >= 3 ? 1.05 : 0.65;
-      sprite.scale.set(scale);
-      sprites.push(sprite);
-      body.addChild(sprite);
-      emblem.y = -82 * scale;
-      health.y = emblem.y + 10;
-      marker.y = emblem.y - 10;
-      selection.scale.set(Math.max(0.7, entity.width * 0.55), Math.max(0.7, entity.height * 0.55));
+      if (rules.role === 'wall' || rules.role === 'gate') {
+        // Walls and gates connect to adjacent passages with procedural
+        // half-connectors, so a wall line reads as one continuous
+        // fortification instead of loose sprites. Gates keep their gatehouse
+        // sprite on top; walls are drawn fully procedurally.
+        wallGraphics = new Graphics();
+        body.addChild(wallGraphics);
+        if (rules.role === 'gate') {
+          const sprite = new Sprite(buildingTexture(rules, owner));
+          sprite.anchor.set(0.5, 0.82);
+          sprite.scale.set(0.65);
+          sprites.push(sprite);
+          body.addChild(sprite);
+        }
+        emblem.y = -82 * 0.65;
+        health.y = emblem.y + 10;
+        marker.y = emblem.y - 10;
+        selection.scale.set(0.7, 0.7);
+      } else {
+        const sprite = new Sprite(buildingTexture(rules, owner));
+        sprite.anchor.set(0.5, 0.82);
+        const scale = Math.max(entity.width, entity.height) >= 3 ? 1.05 : 0.65;
+        sprite.scale.set(scale);
+        sprites.push(sprite);
+        body.addChild(sprite);
+        emblem.y = -82 * scale;
+        health.y = emblem.y + 10;
+        marker.y = emblem.y - 10;
+        selection.scale.set(Math.max(0.7, entity.width * 0.55), Math.max(0.7, entity.height * 0.55));
+      }
     }
     container.addChild(selection, body, health, emblem, marker);
     this.entityLayer.addChild(container);
     const visual: EntityVisual = {
       container, body, sprites, members, selection, emblem, health, marker,
       healthSignature: '', typeId: entity.typeId, ownerId: entity.ownerId,
+      wallGraphics, wallSignature: '', wallTick: -1,
     };
     this.visuals.set(entity.id, visual);
     return visual;
@@ -598,6 +658,7 @@ export class GameRenderer {
         ? ` ${Math.round((1 - entity.constructionRemaining / entity.constructionTotal) * 100)}%` : '';
       if (!lastSeen) visual.marker.text = construction;
       visual.body.alpha = entity.active ? 1 : 0.55;
+      if (visual.wallGraphics) this.updateWallGraphics(view, entity, visual);
     }
     const ratio = lastSeen ? 0 : Math.max(0, entity.health / entity.maxHealth);
     const signature = `${ratio}:${this.selected.has(entity.id)}:${lastSeen}:${entity.kind === 'building' ? entity.constructionRemaining : entity.members}`;
@@ -613,6 +674,59 @@ export class GameRenderer {
       }
       visual.health.visible = !lastSeen && (this.selected.has(entity.id) || ratio < 1 || entity.ownerId === view.playerId);
     }
+  }
+
+  /**
+   * Redraws a wall/gate's procedural connectors when its neighbor configuration
+   * changes. Each segment draws half-connectors toward adjacent walls and gates;
+   * two halves meet exactly at the shared tile-edge midpoint, so a wall line is
+   * visually continuous in every isometric direction. Rebuilt at most once per
+   * simulation tick.
+   */
+  private updateWallGraphics(view: GameView, entity: BuildingEntity, visual: EntityVisual): void {
+    const graphics = visual.wallGraphics;
+    if (!graphics || visual.wallTick === view.tick) return;
+    visual.wallTick = view.tick;
+    const rules = this.registry.getBuilding(entity.typeId);
+    const role = rules?.role;
+    if (!rules || (role !== 'wall' && role !== 'gate')) return;
+    // Tile-space 4-neighborhood; world half-offsets follow tileToWorld.
+    const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+    const halfOffsets = [[16, 8], [-16, 8], [-16, -8], [16, -8]] as const;
+    let mask = 0;
+    directions.forEach(([dx, dy], index) => {
+      const connected = view.buildings.some((candidate) => {
+        if (candidate.id === entity.id) return false;
+        if (candidate.x !== entity.x + dx || candidate.y !== entity.y + dy) return false;
+        const candidateRole = this.registry.getBuilding(candidate.typeId)?.role;
+        return candidateRole === 'wall' || candidateRole === 'gate';
+      });
+      if (connected) mask |= 1 << index;
+    });
+    const lastSeen = entity.lastSeen === true;
+    const signature = `${mask}:${rules.faction}:${role}:${lastSeen}`;
+    if (visual.wallSignature === signature) return;
+    visual.wallSignature = signature;
+    graphics.clear();
+    const owner = view.players.find((player) => player.id === entity.ownerId);
+    const palette = wallPalette(rules, owner?.color ?? '#d7b56d');
+    const height = role === 'gate' ? 34 : 30;
+    for (let index = 0; index < 4; index += 1) {
+      if (!(mask & (1 << index))) continue;
+      const [mx, my] = halfOffsets[index];
+      // Vertical curtain from this tile center to the edge midpoint.
+      graphics.poly([0, -height, mx, my - height, mx, my, 0, 0]).fill({ color: palette.body });
+      // Lighter walkway band along the top edge.
+      graphics.poly([0, -height - 4, mx, my - height - 4, mx, my - height + 2, 0, -height + 2]).fill({ color: palette.top });
+    }
+    if (role === 'wall') {
+      // Central post covers the joint between the half-connectors.
+      const post = 6;
+      graphics.poly([-post, -height - 6, post, -height - 6, post, 2, -post, 2]).fill({ color: palette.body });
+      graphics.poly([-post, -height - 6, post, -height - 6, post, -height, -post, -height]).fill({ color: palette.top });
+      graphics.rect(-post, -height * 0.5, post * 2, 4).fill({ color: palette.team });
+    }
+    graphics.alpha = lastSeen ? 0.55 : 1;
   }
 
   private updateRoutes(view: GameView): void {

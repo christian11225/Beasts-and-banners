@@ -4,6 +4,9 @@ import type { PlayerState } from '../simulation/types';
 
 const cache = new Map<string, Texture>();
 
+/** Alpha channel per procedural texture, used for pixel-accurate picking. */
+const alphaMasks = new WeakMap<Texture, { width: number; height: number; data: Uint8Array }>();
+
 type Canvas = HTMLCanvasElement;
 type Context = CanvasRenderingContext2D;
 
@@ -17,8 +20,46 @@ function canvasTexture(key: string, width: number, height: number, draw: (contex
   if (!context) throw new Error('Canvas 2D is unavailable for procedural textures.');
   draw(context);
   const texture = Texture.from(canvas);
+  const image = context.getImageData(0, 0, width, height);
+  const alpha = new Uint8Array(width * height);
+  for (let index = 0; index < alpha.length; index += 1) alpha[index] = image.data[index * 4 + 3];
+  alphaMasks.set(texture, { width, height, data: alpha });
   cache.set(key, texture);
   return texture;
+}
+
+/**
+ * Alpha (0-255) of a procedural texture at pixel (x, y). Returns 0 outside
+ * the texture and 255 for textures without a recorded mask, so unknown
+ * textures keep the old rectangle hit behavior.
+ */
+export function textureAlphaAt(texture: Texture, x: number, y: number): number {
+  const mask = alphaMasks.get(texture);
+  if (!mask) return 255;
+  const px = Math.floor(x);
+  const py = Math.floor(y);
+  if (px < 0 || py < 0 || px >= mask.width || py >= mask.height) return 0;
+  return mask.data[py * mask.width + px];
+}
+
+/** Wall/gate colors for the procedural connector rendering. */
+export interface WallPalette {
+  body: number;
+  top: number;
+  team: number;
+}
+
+/** Faction-flavored wall colors matching the building textures. */
+export function wallPalette(rules: BuildingRules, teamColor: string): WallPalette {
+  const team = Number.parseInt(teamColor.replace('#', ''), 16);
+  if (rules.role === 'gate') {
+    if (rules.faction === 'orcs') return { body: 0x55585a, top: 0x6e7173, team };
+    if (rules.faction === 'elves') return { body: 0xa7b8a2, top: 0xc2cdbd, team };
+    return { body: 0xb8bec2, top: 0xd0c5a5, team };
+  }
+  if (rules.faction === 'orcs') return { body: 0x65462f, top: 0x7d5a3d, team };
+  if (rules.faction === 'elves') return { body: 0x3f5b3c, top: 0x58734a, team };
+  return { body: 0x777b76, top: 0x8b8e86, team };
 }
 
 function ellipse(context: Context, x: number, y: number, rx: number, ry: number, color: string): void {
@@ -208,20 +249,8 @@ export function buildingTexture(rules: BuildingRules, player: Pick<PlayerState, 
       drawKeep(context, rules, player.color);
       return;
     }
-    ellipse(context, 64, 104, rules.role === 'wall' || rules.role === 'gate' ? 30 : 45, 11, 'rgba(0,0,0,0.28)');
-    if (rules.role === 'wall') {
-      if (rules.faction === 'elves') {
-        rectangle(context, 29, 48, 70, 48, '#3f5b3c');
-        for (const x of [34, 50, 66, 82]) ellipse(context, x, 45, 13, 22, '#58734a');
-      } else if (rules.faction === 'orcs') {
-        for (const x of [32, 48, 64, 80]) polygon(context, [[x, 94], [x + 5, 35], [x + 12, 94]], '#65462f');
-        line(context, [[25, 60], [103, 60]], '#3d3328', 6);
-      } else {
-        rectangle(context, 25, 48, 78, 48, '#777b76');
-        for (const x of [25, 45, 65, 85]) rectangle(context, x, 38, 14, 14, '#8b8e86');
-        line(context, [[25, 66], [103, 66]], '#555b57', 2);
-      }
-    } else if (rules.role === 'gate') {
+    ellipse(context, 64, 104, rules.role === 'gate' ? 30 : 45, 11, 'rgba(0,0,0,0.28)');
+    if (rules.role === 'gate') {
       rectangle(context, 25, 35, 16, 65, palette.metal);
       rectangle(context, 87, 35, 16, 65, palette.metal);
       rectangle(context, 41, 48, 46, 52, '#5d412b');

@@ -147,7 +147,7 @@ describe('BALANCE constants', () => {
     expect(BALANCE.companySize).toBe(10);
     expect(BALANCE.refundRates.notStarted).toBe(1);
     expect(BALANCE.refundRates.inProgress).toBe(0.75);
-    expect(BALANCE.goldCart.replacementPrice).toBe(100);
+    expect(BALANCE.goldCart.replacementPrice).toBe(200);
     expect(BALANCE.goldCart.includedWithGoldYard).toBe(1);
     expect(BALANCE.matchTargetMinutes.min).toBe(15);
     expect(BALANCE.matchTargetMinutes.max).toBe(25);
@@ -932,23 +932,23 @@ describe('map definitions', () => {
   });
 
   it('has exact finite gold totals per map', () => {
-    expect(getTotalGoldAmount(getMapDefinition('ember-crossing'))).toBe(10800);
-    expect(getTotalGoldAmount(getMapDefinition('hollowwood-basin'))).toBe(16800);
-    expect(getTotalGoldAmount(getMapDefinition('the-broken-march'))).toBe(32000);
+    expect(getTotalGoldAmount(getMapDefinition('ember-crossing'))).toBe(16200);
+    expect(getTotalGoldAmount(getMapDefinition('hollowwood-basin'))).toBe(25200);
+    expect(getTotalGoldAmount(getMapDefinition('the-broken-march'))).toBe(48000);
   });
 
   it('gives all starts comparable fair access to base and contested gold', () => {
     const expectations: Record<string, { baseDistance: number; contestedDistance: number; baseAmount: number }> = {
-      'ember-crossing': { baseDistance: 9, contestedDistance: 30, baseAmount: 2400 },
+      'ember-crossing': { baseDistance: 9, contestedDistance: 30, baseAmount: 3600 },
       'hollowwood-basin': {
         baseDistance: 11.313708498984761,
         contestedDistance: 48.083261120685236,
-        baseAmount: 2400,
+        baseAmount: 3600,
       },
       'the-broken-march': {
         baseDistance: 11.313708498984761,
         contestedDistance: 35.35533905932738,
-        baseAmount: 2400,
+        baseAmount: 3600,
       },
     };
     for (const definition of listMapDefinitions()) {

@@ -118,9 +118,11 @@ for AI slots, a difficulty:
   places and attacks with up to 7 companies at ≥ 3; it builds counters and withdraws
   from fortified gates to prepare siege.
 
-Every difficulty also builds a straight defensive wall line with a gate in front of
-its home once a real defense force exists (5 segments on Easy, 7 on Normal, 9 on
-Hard). Walls never delay the opening economy or advanced production.
+Every difficulty also closes its home village with a rectangular wall ring and one
+gate facing the nearest enemy once a real defense force exists (ring radius 4 on
+Easy, 5 on Normal, 6 on Hard, grown to enclose its buildings). The gate is built
+first, a connectivity check keeps every own unit and cart able to reach it, and
+walls never delay the opening economy or advanced production.
 
 Every difficulty uses the same fog-of-war view as the human player. AI target
 selection is limited to currently visible enemies, remembered buildings and
@@ -133,8 +135,9 @@ given seed; the simulation runs at a fixed 20 ticks per second.
 ## Game systems in brief
 
 - **Economy:** gold is the only resource (700 starting gold). Gold Carts carry 75
-  per trip and drive automatically between a known reachable vein and a friendly
-  drop-off; veins are finite and depleted veins require expansion. Liquid storage
+  per trip (replacement cart 200 gold; the first comes with a Gold Yard) and drive
+  automatically between a known reachable vein and a friendly drop-off; veins are
+  finite and depleted veins require expansion. Liquid storage
   holds 1,500 gold and each active Treasury / Spoils Hoard / Gold Vault adds another
   1,500. Full carts keep their cargo, and scouts can raid registered stored gold.
 - **Army places:** start at 10, gain 5 per active House / Bone Hut / Grove Home, and
@@ -205,7 +208,7 @@ dependencies** (PixiJS is the only client runtime dependency).
   player are explicit setup grants, with an initial reserve stance; this is a
   render load fixture, not a natural-economy or balance claim. After the 2027-01-01
   gameplay feedback round the sustained-sprite floor was re-baselined from 1,000 to
-  **800** with owner approval (AI wall lines and 300-gold Base Camps move the
+  **800** with owner approval (AI wall rings and 300-gold Base Camps move the
   scripted battle; see `docs/benchmark-results.md`). The latest headed run measured
   **59.9548 FPS** (strict 60 miss), **16.8 ms p95**, **739 minimum sprites** against
   that floor, stable backlog and active AI in both zones; the deterministic headless

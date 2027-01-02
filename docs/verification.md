@@ -17,7 +17,7 @@ between verified behavior and remaining playtest/deployment limitations.
 | Lint | `npm run lint` | ESLint over client, server, tests and tooling. |
 | Typecheck | `npm run typecheck` | Strict client/tests config and separate server config. |
 | Unit + server tests | `npm test` / `npm run test:unit` | Vitest behavior, integration, game-data and server suites. |
-| Browser tests | `npm run test:e2e` | Twenty-two Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add twenty-two in Firefox. |
+| Browser tests | `npm run test:e2e` | Twenty-four Playwright scenarios in Chromium; set `PLAYWRIGHT_FIREFOX=1` to add twenty-four in Firefox. |
 | NixOS browsers | `nix-shell -p nodejs_22 chromium firefox --run './scripts/test-browsers-nixos.sh'` | Both browser projects with dynamically derived Firefox libraries. |
 | Production build | `npm run build` | Typecheck, Vite client build and compiled Node server. |
 | Dependency audit | `npm audit --audit-level=high` | Known vulnerabilities in the locked dependency tree. |
@@ -339,6 +339,42 @@ As with the earlier releases, automated Chromium is refused by Turnstile
 allowed. Those steps require the owner in a fresh, normal browser profile; the
 site is therefore deployed and route-protected, but not claimed as fully
 human-verified end to end.
+
+## Gameplay feedback round 2 — verification (2027-01-02)
+
+Changes: AI closes its village with a wall ring + one gate (connectivity-checked,
+gate first, buildings kept inside the ring); building selection hit-tests the
+actual sprite pixels (whole visible sprite clickable, transparent padding no
+longer steals clicks); automatic acquisition never targets walls/gates (explicit
+orders only); non-siege weapons deal ×0.15 wall / ×0.35 gate damage while
+siege-tagged units keep full damage; walls/gates render as connected procedural
+segments; replacement Gold Cart 100 → 200 gold; all gold veins +50%.
+
+Checks actually performed this round (NixOS, `nix-shell -p nodejs_22[ chromium]`):
+
+- `npm run typecheck`, `npm run lint`, `npm run build` — all green.
+- Vitest unit + server suites: **248 passed** (23 files), including the rewritten
+  AI wall-ring tests, new no-auto-wall-acquisition and non-siege wall-damage
+  tests, and the Normal-AI Conquest integration match (AI now wins at tick
+  12,830 against an idle human).
+- `tests/unit/benchmark.test.ts`: **15 passed**, including the long headless
+  eight-slot benchmark run with the new AI ring behavior.
+- Playwright Chromium: **24 passed** (selection incl. the new whole-building-
+  sprite test, attack-orders, game, progression-ui, report-regressions).
+- Dev-server probe in real Chromium: wall/gate construction through the public
+  command API; `pickEntity` returns the wall for clicks on its rendered body,
+  returns the Keep for clicks on its lower and middle body, and returns nothing
+  for a click on the Keep sprite's transparent texture corner; screenshots
+  confirmed straight and L-shaped wall lines render as one connected
+  fortification with the gatehouse inline.
+- A 25-minute headless diagnostic (Normal AI vs idle human, Ember Crossing)
+  confirmed the AI leaves its ring through the gate, attacks and wins; an
+  earlier ring draft that could seal units inside was found this way and fixed
+  with the connectivity check before release.
+
+**Not claimed this round:** Firefox e2e, a headed browser benchmark, a human
+playtest of the new balance, and production deployment verification (see the
+production entries above for what those cover).
 
 ## Remaining gaps / not claimed
 
