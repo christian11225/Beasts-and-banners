@@ -376,6 +376,38 @@ Checks actually performed this round (NixOS, `nix-shell -p nodejs_22[ chromium]`
 playtest of the new balance, and production deployment verification (see the
 production entries above for what those cover).
 
+## Production deployment verification — feedback-round-2 release (2027-01-02)
+
+The feedback-round-2 changes were published in commit
+`aab5a5b38b7f835da850a3a0c39b34cff87925fe`; CI run `53279351939` passed (lint,
+typecheck, unit/server tests, build and the Chromium + Firefox browser suites).
+The release was built as `20270102094338-beasts-and-banners-0.1.0` and deployed to
+the dedicated production origin (CT 128) with `scripts/deploy.sh` after green CI.
+
+Verified on the origin:
+
+- Tarball checksum verified by the deploy script; active symlink points to
+  `20270102094338-beasts-and-banners-0.1.0`; the previous release
+  `20270102000635-beasts-and-banners-0.1.0` is retained for rollback.
+- `beasts-and-banners.service` is active and runs as the dedicated non-root user
+  `beasts` (`User=beasts`, `Group=beasts`); `GET /api/health` returns
+  `{"status":"ok"}`.
+- The served game bundle SHA-256
+  `e731f9ac24cdce27913a29161f00530aae1b97751e0a6bad38fbbe7c92ba4450`
+  (`game-DOZCAV8A.js`) exactly matches the local build.
+- Public clean-session checks over HTTPS: `/` returned **303** to
+  `/challenge?next=%2F` with `Cache-Control: no-store` and
+  `CDN-Cache-Control: no-store` plus the security headers; the game bundle
+  returned **401 `authentication_required`** without leaking contents; `/challenge`
+  returned **200** with the Cloudflare Turnstile widget and no game code.
+
+**Not claimed:** the human Turnstile completion, session-cookie inspection and an
+in-browser Quick Match on production were **not** performed in this release round.
+Automated Chromium is refused by Turnstile and no automation bypass or production
+test key was used or is allowed. Those steps require the owner in a fresh, normal
+browser profile; the site is deployed and route-protected, but not claimed as fully
+human-verified end to end.
+
 ## Remaining gaps / not claimed
 
 - No complete human-played 15–25 minute balance match has been performed. AI vs
