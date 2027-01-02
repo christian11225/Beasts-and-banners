@@ -307,6 +307,39 @@ Gold Carts deliver to the yard nearest to their vein and re-evaluate every trip.
   and the headed miss are documented in `docs/benchmark-results.md`; the floor was
   not lowered further to hide the browser low point.
 
+## Production deployment verification — feedback-round release (2027-01-02)
+
+The feedback-round changes were published in commit
+`e93521abc4a863e0f1dca6517a76fa3c00027e01`; CI run `53219791329` passed (lint,
+typecheck, unit/server tests, build and the Chromium + Firefox browser suites).
+The release was built as `20270102000635-beasts-and-banners-0.1.0` and deployed to
+the dedicated production origin (CT 128) with `scripts/deploy.sh` after green CI.
+
+Verified on the origin:
+
+- Tarball checksum verified by the deploy script; active symlink points to
+  `20270102000635-beasts-and-banners-0.1.0`; the previous release
+  `20270101181513-beasts-and-banners-0.1.0-1772d94` is retained for rollback.
+- `beasts-and-banners.service` is active and runs as the dedicated non-root user
+  `beasts` (`User=beasts`, `Group=beasts`); `GET /api/health` returns
+  `{"status":"ok"}`.
+- The served game bundle SHA-256
+  `ea7a317e9b835516698afeeca8bd2b98d21c16f6c17b5981af11ce27462c8d12`
+  (`game-0pEQG0EW.js`) exactly matches the local build.
+- Public clean-session checks over HTTPS: `/` returned **303** to
+  `/challenge?next=%2F` with `Cache-Control: no-store` and
+  `CDN-Cache-Control: no-store` plus the security headers; the game bundle
+  returned **401 `authentication_required`** without leaking contents; `/challenge`
+  returned **200** with the Cloudflare Turnstile widget and no game code.
+
+**Not claimed:** the human Turnstile completion, session-cookie inspection and an
+in-browser Quick Match on production were **not** performed in this release round.
+As with the earlier releases, automated Chromium is refused by Turnstile
+(error 600010) and no automation bypass or production test key was used or is
+allowed. Those steps require the owner in a fresh, normal browser profile; the
+site is therefore deployed and route-protected, but not claimed as fully
+human-verified end to end.
+
 ## Remaining gaps / not claimed
 
 - No complete human-played 15–25 minute balance match has been performed. AI vs
